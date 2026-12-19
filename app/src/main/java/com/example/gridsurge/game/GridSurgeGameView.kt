@@ -107,7 +107,7 @@ class GridSurgeGameView @JvmOverloads constructor(
     }
 
     // --- Visual Systems ---
-    private val textureCache = BlockTextureCache(context)
+    internal val textureCache = BlockTextureCache(context)
     private val sectorCoreRenderer = SectorCoreTextureRenderer(context, density)
     private val particleSystem = CyberParticleSystem(density, maxParticles = 240)
     private val scorePopupManager = FloatingScoreManager(density, maxPopups = 16)
@@ -172,7 +172,7 @@ class GridSurgeGameView @JvmOverloads constructor(
     private val adventureController = AdventureModeController(engine, adventureBoard, bossEngine, runState, juiceCoordinator)
     val blitzController = BlitzModeController(engine, blitzEngine, juiceCoordinator)
     private val glitchController = GlitchModeController(engine, glitchEngine, juiceCoordinator)
-    private val classicController = ClassicModeController(engine, juiceCoordinator)
+    internal val classicController = ClassicModeController(engine, juiceCoordinator)
 
     init {
         engine.activeThemeKey = ThemeNormalizer.GLASS
@@ -231,7 +231,7 @@ class GridSurgeGameView @JvmOverloads constructor(
         private set
     var onAdBreakStateChanged: ((Boolean) -> Unit)? = null
     private var adPreloaderJob: Job? = null
-    private var previousScoreDelta = 0L
+    internal var previousScoreDelta = 0L
 
     // Pre-allocated closure reference for zero-GC render loop
     private val pieceFitChecker: (List<PolyOffset>) -> Boolean = { offsets -> canPieceFitOnGrid(offsets) }
@@ -273,10 +273,10 @@ class GridSurgeGameView @JvmOverloads constructor(
             invalidate()
         }
 
-    private var currentCellSizePx = 0
+    internal var currentCellSizePx = 0
     private val boardRect = RectF()
     private val dockSlotBounds = Array(3) { RectF() }
-    private val dockShapes = arrayOfNulls<PolyShape>(3)
+    internal val dockShapes = arrayOfNulls<PolyShape>(3)
     private val reserveSlotBounds = RectF()
     private var reservedShape: PolyShape? = null
     private var reserveCooldownRefills: Int = 0
@@ -292,7 +292,7 @@ class GridSurgeGameView @JvmOverloads constructor(
     var maxComboStreakInStage = 1
         private set
     private var relicActivationsCountThisStage = 0
-    private var empJamOccurredThisStage = false
+    internal var empJamOccurredThisStage = false
     private var activeMilestoneBanner = MilestoneBannerState("", Color.CYAN, 0L, 1400L, false)
     var onRivalScoreChanged: ((Long) -> Unit)? = null
     val ghostDuelEngine = GhostDuelEngine(
@@ -313,14 +313,14 @@ class GridSurgeGameView @JvmOverloads constructor(
     val activeBlueprint: AdventureLevelBlueprint? get() = adventureBoard.activeBlueprint
     val currentRivalScore: Long get() = ghostDuelEngine.rivalScore
     val currentDuelRemainingSeconds: Int get() = ghostDuelEngine.matchSecondsRemaining
-    private var liveStartEpochMs: Long = 0L
-    private var liveClashDurationSec: Int = 90
+    internal var liveStartEpochMs: Long = 0L
+    internal var liveClashDurationSec: Int = 90
     private var clashSabotageMultiplier: Int = 1
 
     private var lastDropPxX: Float = 0f
     private var lastDropPxY: Float = 0f
 
-    private var maxComboInMatch = 1
+    internal var maxComboInMatch = 1
     private var totalLinesInMatch = 0
     private var hasTriggeredFeverSurgeInCurrentStreak = false
     var walkthroughStep: Int = 0
@@ -357,7 +357,7 @@ class GridSurgeGameView @JvmOverloads constructor(
         computeBoardLayout(w, h)
     }
 
-    private fun recomputeLayoutIfMeasured() {
+    internal fun recomputeLayoutIfMeasured() {
         if (width > 0 && height > 0) {
             computeBoardLayout(width, height)
         }
@@ -1042,7 +1042,7 @@ class GridSurgeGameView @JvmOverloads constructor(
         syncDockFromEngine()
     }
 
-    private fun syncDockFromEngine() {
+    internal fun syncDockFromEngine() {
         for (i in 0 until 3) engine.dock[i] = dockShapes[i]
     }
 
@@ -2082,7 +2082,7 @@ class GridSurgeGameView @JvmOverloads constructor(
         out.set(left, top, left + s, top + s)
     }
 
-    private fun notifyAdventureState() {
+    internal fun notifyAdventureState() {
         val authoritativeLines = if (isAdventureModeActive) adventureBoard.linesClearedThisStage else classicController.linesClearedTotal
         val authoritativeMovesRemaining = if (isAdventureModeActive) adventureBoard.movesRemaining else movesPlayedThisStage
         onAdventureStateUpdated?.invoke(
@@ -2293,7 +2293,7 @@ class GridSurgeGameView @JvmOverloads constructor(
     fun pauseEngine() { isEnginePaused = true; matchTimer.pause(); invalidate() }
     fun setTheme(t: String) { activeThemeKey = ThemeNormalizer.normalize(t) }
 
-    private fun resetModeLifecycleState() {
+    internal fun resetModeLifecycleState() {
         ModalOrchestrator.clearAll()
         BgmManager.setOverdrivePresence(false)
         matchTimer.stop()
@@ -2639,192 +2639,6 @@ class GridSurgeGameView @JvmOverloads constructor(
         ghostDuelEngine.startDuel(seed, rivalReplay, totalSeconds = 90)
 
         replenishDock()
-        postInvalidateOnAnimation()
-    }
-
-    /**
-     * DEBUG-ONLY Ad Capture Stage: loads a guaranteed 2-drop Quad Cross-Clear + Double 3x3 Pulse Surge shot.
-     */
-    fun loadAdDirectorCascadeStage(skinKey: String = "singularity") {
-        resetModeLifecycleState()
-        isAdventureModeActive = false
-        isGlitchModeActive = false
-        isTimeBlitzModeActive = false
-        isClashModeActive = false
-        engine.allowPulseNodes = true
-
-        activeThemeKey = ThemeNormalizer.normalize(skinKey)
-        engine.resetGame()
-
-        val palette = intArrayOf(
-            0xFF00E5FF.toInt(), // Cyan
-            0xFFD500F9.toInt(), // Magenta
-            0xFFFFD600.toInt(), // Gold
-            0xFF00E676.toInt(), // Emerald
-            0xFFFF1744.toInt()  // Crimson
-        )
-        fun putBlock(x: Int, y: Int, colorIdx: Int) {
-            engine.setGridValue(x, y, 1)
-            engine.setCellColor(x, y, palette[colorIdx % palette.size])
-        }
-
-        // Row 3 & Row 4: leave exact 2x2 pocket at (3,3)..(4,4)
-        for (x in listOf(0, 1, 2, 5, 6, 7)) {
-            putBlock(x, 3, x)
-            putBlock(x, 4, x + 1)
-        }
-        // Col 3 & Col 4: leave exact 2x2 pocket at (3,3)..(4,4)
-        for (y in listOf(0, 1, 2, 5, 6, 7)) {
-            putBlock(3, y, y + 2)
-            putBlock(4, y, y + 3)
-        }
-        // Row 2 setup for Move 2 (leaves (5,2) open until Move 1 clears Col 3 & 4, opening (3..5, 2))
-        for (x in listOf(0, 1, 2, 6, 7)) {
-            putBlock(x, 2, x + 3)
-        }
-        // Surrounding decorative clusters (verified no pre-full rows/cols)
-        listOf(
-            0 to 0, 0 to 5, 0 to 7,
-            1 to 1, 1 to 5, 1 to 6,
-            6 to 1, 6 to 5, 6 to 6, 6 to 7,
-            7 to 1, 7 to 5, 7 to 7
-        ).forEachIndexed { idx, (x, y) -> putBlock(x, y, idx) }
-
-        // Pre-arm two Pulse Nodes along Row 2 for Move 2's Double 3x3 Chain Blast
-        engine.setPulseNode(2, 2, true)
-        engine.setPulseNode(6, 2, true)
-
-        currentScore = 12_450L
-        engine.score = currentScore
-        engine.comboManager.onMoveCommitted(4)
-        classicController.seedLinesCleared(12)
-        elapsedSeconds = 48
-        maxComboInMatch = 4
-
-        // Scripted 3-piece dock tray
-        dockShapes[0] = PolyShape(
-            id = "ad_square_2x2",
-            offsets = listOf(PolyOffset(0, 0), PolyOffset(1, 0), PolyOffset(0, 1), PolyOffset(1, 1)),
-            color = 0xFF00E5FF.toInt()
-        )
-        dockShapes[1] = PolyShape(
-            id = "ad_bar_1x3",
-            offsets = listOf(PolyOffset(0, 0), PolyOffset(1, 0), PolyOffset(2, 0)),
-            color = 0xFFFFD600.toInt()
-        )
-        dockShapes[2] = PolyShape(
-            id = "ad_l_corner",
-            offsets = listOf(PolyOffset(0, 0), PolyOffset(0, 1), PolyOffset(1, 1)),
-            color = 0xFFD500F9.toInt()
-        )
-        syncDockFromEngine()
-
-        recomputeLayoutIfMeasured()
-        textureCache.refreshCache(currentCellSizePx, activeThemeKey)
-        notifyAdventureState()
-        onScoreChanged?.invoke(currentScore, engine.comboManager.currentStreak)
-        matchTimer.startFrom(48L)
-        invalidate()
-        postInvalidateOnAnimation()
-    }
-
-    /**
-     * DEBUG-ONLY Ad Capture Stage: Blitz Clash 1v1 "The Deficit Flip".
-     * - VOID skin, 11s left, Rival leads 21,900 vs You 18,400 (-3,500 deficit).
-     * - Red Stasis Jammer at (5, 4) locking Row 4.
-     * - Move 1: Drop 1x3 horizontal bar (Slot 0) at (3, 4) -> clears Row 4 & DEFUSES Jammer (+500).
-     * - Move 2: Drop 2x2 square (Slot 1) at (3, 2) -> clears Row 2/3 & Col 3/4 cross-blast to flip LEAD SECURED.
-     */
-    fun loadAdDirectorClashDeficitFlip(skinKey: String = "void") {
-        resetModeLifecycleState()
-        isClashModeActive = true
-        isAdventureModeActive = false
-        isGlitchModeActive = false
-        isTimeBlitzModeActive = false
-        engine.allowPulseNodes = true
-
-        activeThemeKey = ThemeNormalizer.normalize(skinKey)
-        engine.resetGame()
-
-        val palette = intArrayOf(
-            0xFFD500F9.toInt(), // Magenta
-            0xFFFF1744.toInt(), // Crimson
-            0xFF00E5FF.toInt(), // Cyan
-            0xFFFFD600.toInt()  // Gold
-        )
-        fun putBlock(x: Int, y: Int, colorIdx: Int) {
-            engine.setGridValue(x, y, 1)
-            engine.setCellColor(x, y, palette[colorIdx % palette.size])
-        }
-
-        // Row 4: Fill 0,1,2,6,7 leaving (3,4,5) open — Stasis Jammer sits at (5,4) so 1x3 at (3,4) clears & defuses!
-        for (x in listOf(0, 1, 2, 6, 7)) {
-            putBlock(x, 4, x)
-        }
-        // Row 2 & 3: Leave (3,2)..(4,3) open for Move 2's 2x2 cross-clear
-        for (x in listOf(0, 1, 2, 5, 6, 7)) {
-            putBlock(x, 2, x + 1)
-            putBlock(x, 3, x + 2)
-        }
-        // Col 3 & 4: Leave (3,2)..(4,4) open
-        for (y in listOf(0, 1, 5, 6, 7)) {
-            putBlock(3, y, y)
-            putBlock(4, y, y + 1)
-        }
-        // Surrounding tension clusters
-        listOf(
-            0 to 0, 1 to 1, 6 to 1, 7 to 0,
-            0 to 6, 1 to 7, 6 to 6, 7 to 7
-        ).forEachIndexed { idx, (x, y) -> putBlock(x, y, idx) }
-
-        // Place red Stasis Jammer on Row 4 at col 5
-        progressionEngine.hazardGrid[4][5] = HazardCellState(hazardType = AdventureHazardType.EMP_LOCK)
-        empJamOccurredThisStage = true
-
-        // Scores & clock: trailing by -3,500 with 11s left
-        currentScore = 18_400L
-        engine.score = currentScore
-        engine.comboManager.onMoveCommitted(3)
-        elapsedSeconds = 11
-        maxComboInMatch = 3
-        previousScoreDelta = -3_500L
-        liveClashDurationSec = 90
-        liveStartEpochMs = System.currentTimeMillis() - 79_000L
-
-        // Start duel engine in stasis-synced state with rival leading at 21,900
-        ghostDuelEngine.reset()
-        ghostDuelEngine.onLiveRivalTelemetryReceived(
-            remoteScore = 21_900L,
-            remoteLines = 9,
-            remoteCombo = 4,
-            isFever = false,
-            isTko = false
-        )
-        onRivalScoreChanged?.invoke(21_900L)
-
-        // Scripted tray for the 2-move comeback
-        dockShapes[0] = PolyShape(
-            id = "ad_clash_bar_1x3",
-            offsets = listOf(PolyOffset(0, 0), PolyOffset(1, 0), PolyOffset(2, 0)),
-            color = 0xFF00E5FF.toInt()
-        )
-        dockShapes[1] = PolyShape(
-            id = "ad_clash_square_2x2",
-            offsets = listOf(PolyOffset(0, 0), PolyOffset(1, 0), PolyOffset(0, 1), PolyOffset(1, 1)),
-            color = 0xFFFFD600.toInt()
-        )
-        dockShapes[2] = PolyShape(
-            id = "ad_clash_l_corner",
-            offsets = listOf(PolyOffset(0, 0), PolyOffset(0, 1), PolyOffset(1, 1)),
-            color = 0xFFD500F9.toInt()
-        )
-        syncDockFromEngine()
-
-        recomputeLayoutIfMeasured()
-        textureCache.refreshCache(currentCellSizePx, activeThemeKey)
-        notifyAdventureState()
-        onScoreChanged?.invoke(currentScore, engine.comboManager.currentStreak)
-        invalidate()
         postInvalidateOnAnimation()
     }
 

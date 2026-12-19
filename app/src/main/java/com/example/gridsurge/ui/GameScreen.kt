@@ -82,8 +82,8 @@ import com.example.gridsurge.ui.clash.components.OperatorCardData
 import com.example.gridsurge.ui.clash.components.OperatorFeatBadge
 import com.example.gridsurge.ui.clash.components.LiveClashMatchmakingTerminal
 import com.example.gridsurge.ui.clash.components.OverchargeMomentumBar
-import com.example.gridsurge.BuildConfig
-import com.example.gridsurge.debug.AdDirectorSessionHolder
+import com.example.gridsurge.adlabs.AdLabsBridge
+import com.example.gridsurge.adlabs.AdLabsLaunch
 import com.example.gridsurge.game.TutorialReplaySessionHolder
 import com.example.gridsurge.friends.data.FriendsRepository
 import com.example.gridsurge.friends.model.CasualDuelRuleset
@@ -313,17 +313,13 @@ fun GameScreen(
     }
     val isFtueCompleted by profileManager.isFtueCompleted.collectAsState()
 
-    val isAdDirectorMode = remember(gameMode) {
-        (gameMode == Screen.GAME_CLASSIC || gameMode == Screen.BLITZ_CLASH) &&
-                BuildConfig.DEBUG &&
-                AdDirectorSessionHolder.consumeIsActive()
+    val adLabsLaunch: AdLabsLaunch? = remember(gameMode) {
+        AdLabsBridge.consumePendingLaunch(gameMode)
     }
+    val isAdDirectorMode = adLabsLaunch != null
     val isTutorialReplayMode = remember(gameMode) {
         gameMode == Screen.GAME_CLASSIC && TutorialReplaySessionHolder.consumeReplay()
     }
-    var adDirectorSkinIndex by remember { mutableIntStateOf(0) }
-    var adDirectorBarVisible by remember { mutableStateOf(true) }
-    val adDirectorSkins = remember { listOf("singularity", "supernova", "void", "tesseract") }
 
     val exitToHub: (Boolean) -> Unit = exit@{ completed ->
         if (isExitingToHub) return@exit
@@ -1813,8 +1809,8 @@ fun GameScreen(
 
                             when (gameMode) {
                                 Screen.GAME_CLASSIC -> {
-                                    if (isAdDirectorMode) {
-                                        loadAdDirectorCascadeStage(adDirectorSkins[adDirectorSkinIndex])
+                                    if (adLabsLaunch != null) {
+                                        AdLabsBridge.applyPreset(this, adLabsLaunch)
                                     } else {
                                         val isFtue = !profileManager.isFtueCompleted.value
                                         startClassicMatch(isWalkthrough = isFtue || isTutorialReplayMode)
@@ -1823,12 +1819,12 @@ fun GameScreen(
                                 Screen.TIME_BLITZ -> startTimeBlitzMatch()
                                 Screen.DAILY_GLITCH -> startGlitchMode()
                                 Screen.BLITZ_CLASH -> {
-                                    if (isAdDirectorMode) {
+                                    if (adLabsLaunch != null) {
                                         isBlitzSearching = false
                                         blitzMatchmakingPhase = LiveMatchmakingPhase.DUEL_ACTIVE
                                         rivalScore = 21_900L
                                         rivalBoardOccupancy = 0.80f
-                                        loadAdDirectorClashDeficitFlip(adDirectorSkins[adDirectorSkinIndex])
+                                        AdLabsBridge.applyPreset(this, adLabsLaunch)
                                     }
                                 }
 
@@ -2877,53 +2873,12 @@ fun GameScreen(
             )
         }
 
-        if (isAdDirectorMode && BuildConfig.DEBUG && adDirectorBarVisible) {
-            val activeSkin = adDirectorSkins[adDirectorSkinIndex]
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .safeDrawingPadding()
-                    .padding(bottom = 8.dp)
-                    .background(Color(0xCC060B14), RoundedCornerShape(10.dp))
-                    .border(1.dp, Color(0xFFD500F9), RoundedCornerShape(10.dp))
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "↻ RESET",
-                    color = Color(0xFF00E5FF),
-                    fontSize = 10.sp,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Black,
-                    modifier = Modifier.clickable {
-                        if (gameMode == Screen.BLITZ_CLASH) {
-                            gameViewRef?.loadAdDirectorClashDeficitFlip(adDirectorSkins[adDirectorSkinIndex])
-                        } else {
-                            gameViewRef?.loadAdDirectorCascadeStage(adDirectorSkins[adDirectorSkinIndex])
-                        }
-                    }
-                )
-                Text(
-                    text = "SKIN: ${activeSkin.uppercase()}",
-                    color = Color(0xFFFFD600),
-                    fontSize = 10.sp,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Black,
-                    modifier = Modifier.clickable {
-                        adDirectorSkinIndex = (adDirectorSkinIndex + 1) % adDirectorSkins.size
-                        gameViewRef?.loadAdDirectorCascadeStage(adDirectorSkins[adDirectorSkinIndex])
-                    }
-                )
-                Text(
-                    text = "HIDE",
-                    color = Color(0xFF94A3B8),
-                    fontSize = 10.sp,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.clickable { adDirectorBarVisible = false }
-                )
-            }
+        if (adLabsLaunch != null) {
+            AdLabsBridge.ControlStrip(
+                launch = adLabsLaunch,
+                onReload = { updated -> gameViewRef?.let { AdLabsBridge.applyPreset(it, updated) } },
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
         }
     }
 }

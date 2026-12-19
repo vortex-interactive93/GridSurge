@@ -7,9 +7,8 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.*
-import com.example.gridsurge.BuildConfig
 import com.example.gridsurge.ads.AdManager
-import com.example.gridsurge.debug.AdDirectorSessionHolder
+import com.example.gridsurge.adlabs.AdLabsBridge
 import com.example.gridsurge.game.TutorialReplaySessionHolder
 import com.example.gridsurge.friends.data.FriendsRepository
 import com.example.gridsurge.friends.model.FriendDeepLinkHolder
@@ -459,37 +458,7 @@ fun MainMenuScreen(
                         }
                     )
 
-                    if (BuildConfig.DEBUG) {
-                        Box(
-                            modifier = Modifier
-                                .height(38.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xCC1A0D2E))
-                                .border(1.dp, Color(0xFFD500F9), RoundedCornerShape(10.dp))
-                                .clickable {
-                                    if (!isNavigatingOut) {
-                                        isNavigatingOut = true
-                                        SfxManager.playSfx(SfxType.UI_CONFIRM)
-                                        AdDirectorSessionHolder.stageClashDeficitFlipShot("void")
-                                        ModalOrchestrator.clearAll()
-                                        onNavigate(Screen.BLITZ_CLASH)
-
-                                    }
-                                }
-                                .padding(horizontal = 8.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "AD LAB",
-                                color = Color(0xFFEA80FC),
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Black,
-                                fontFamily = OrbitronFontFamily,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
+                    AdLabsBridge.MainMenuEntry()
 
                     val squadBadgeCount = friendsOverview.incomingRequests.size +
                             friendsOverview.incomingDuelInvites.size +

@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.gridsurge.adlabs.AdLabsBridge
 import com.example.gridsurge.audio.SfxManager
 import com.example.gridsurge.audio.SfxType
 import com.example.gridsurge.ui.theme.ChakraPetchFontFamily
@@ -540,6 +541,7 @@ fun NavigationRoot(
                 modifier = Modifier.align(Alignment.TopCenter)
             )
         }
+        AdLabsBridge.HubOverlay(onNavigate = navigateTo)
     }
 
     if (isSessionDisplaced) {
