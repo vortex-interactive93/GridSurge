@@ -22,6 +22,6 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Grid(Surge"
+rootProject.name = "GridSurge"
 include(":app")
  
