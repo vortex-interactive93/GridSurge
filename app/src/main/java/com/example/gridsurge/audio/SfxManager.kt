@@ -65,7 +65,7 @@ enum class SfxType(@RawRes val rawResId: Int) {
     // UI & Navigation (Supports both BUTTON_CLICK and UI_CONFIRM)
     BUTTON_CLICK(R.raw.sfx_ui_confirm),
     UI_CONFIRM(R.raw.sfx_ui_confirm),
-    UI_BACK(R.raw.sfx_ui_confirm),
+    UI_BACK(R.raw.sfx_ui_cancel),
     CAROUSEL_SNAP(R.raw.sfx_snap_tick),
     MODE_DRAWER_OPEN(R.raw.sfx_modal_whoosh),
     MODE_LOCK_IN(R.raw.sfx_ui_confirm),
@@ -140,6 +140,10 @@ enum class VoxAction(val actionKey: String, val priority: AudioPriority, val coo
 typealias VoxCue = VoxAction
 
 enum class HapticType {
+    PICKUP,
+    MAGNETIC_SNAP,
+    MULTI_LINE_CLEAR,
+    BOSS_PHASE_BREAK,
     LIGHT_TICK,
     CLICK,
     HEAVY_IMPACT,
@@ -149,24 +153,38 @@ enum class HapticType {
 
 object SfxManager {
     private const val TAG = "SfxManager"
-    private const val MAX_STREAMS = 16
+    private const val MAX_STREAMS = 24
 
     private var soundPool: SoundPool? = null
     
     // Flat primitive lookup tables (Zero GC allocation in game loop)
     private val sfxSoundIds = IntArray(SfxType.entries.size)
     private val voxSoundMatrix = Array(VoicePackId.entries.size) { IntArray(VoxAction.entries.size) }
+    private val rawResToSoundId = java.util.concurrent.ConcurrentHashMap<Int, Int>()
+    private val loadedVoicePacks = java.util.concurrent.ConcurrentHashMap.newKeySet<VoicePackId>()
+    private val loadedSoundIds = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
+    private var appContext: Context? = null
 
     // Single-Channel VOX State Machine
     private var activeVoxStreamId: Int = 0
     private var activeVoxPriority: AudioPriority = AudioPriority.LOW
     private var lastVoxTimestamp: Long = 0L
+    private var activeVoxEndTimestamp: Long = 0L
     private var lastCriticalWarningTimestamp: Long = 0L
     private var lastCarouselSwipeTimestamp: Long = 0L
     private const val MIN_VOX_GAP_MS = 450L
 
     // Runtime Configuration
     var activeVoicePack: VoicePackId = VoicePackId.DEFAULT
+        set(value) {
+            field = value
+            val ctx = appContext
+            if (ctx != null && soundPool != null && !loadedVoicePacks.contains(value)) {
+                audioScope.launch(Dispatchers.IO) {
+                    preloadVoicePack(ctx, value)
+                }
+            }
+        }
     var activeVoxPackKey: String
         get() = activeVoicePack.prefix
         set(value) {
@@ -179,10 +197,11 @@ object SfxManager {
             if (value && activeVoxStreamId != 0) {
                 soundPool?.stop(activeVoxStreamId)
                 activeVoxStreamId = 0
+                activeVoxEndTimestamp = 0L
             }
         }
     var isHapticsMuted: Boolean = false
-    var sfxVolume: Float = 0.72f
+    var sfxVolume: Float = 0.85f
     var voxVolume: Float = 1.0f
     var bgmVolume: Float = 0.5f
 
@@ -193,9 +212,26 @@ object SfxManager {
     var bgmVolumeScale: Float = 1.0f
 
     private var placeAlternateFlag = false
-    // Removed lastSnapTimestamp as dragging is now silent
 
     private var vibrator: Vibrator? = null
+    private var supportsTick: Boolean = false
+    private var supportsClick: Boolean = false
+    private var supportsLowTick: Boolean = false
+    private var supportsThud: Boolean = false
+    private var supportsQuickRise: Boolean = false
+    private var supportsQuickFall: Boolean = false
+
+    // Grounded dark cyberpunk harmonic scale (capped well below shrill 2.0x)
+    private val DARK_CYBER_PITCH_LADDER = floatArrayOf(
+        0.92f,  // Combo 1
+        0.98f,  // Combo 2
+        1.05f,  // Combo 3
+        1.12f,  // Combo 4
+        1.19f,  // Combo 5
+        1.26f,  // Combo 6
+        1.33f,  // Combo 7
+        1.41f   // Combo 8+
+    )
 
     private val audioScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private var sfxDuckJob: Job? = null
@@ -203,7 +239,8 @@ object SfxManager {
 
     fun initialize(context: Context) {
         if (soundPool != null) return
-        val appContext = context.applicationContext
+        val safeAppContext = context.applicationContext
+        this.appContext = safeAppContext
 
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_GAME)
@@ -213,43 +250,102 @@ object SfxManager {
         soundPool = SoundPool.Builder()
             .setMaxStreams(MAX_STREAMS)
             .setAudioAttributes(audioAttributes)
-            .build()
+            .build().also { pool ->
+                pool.setOnLoadCompleteListener { _, sampleId, status ->
+                    if (status == 0) {
+                        loadedSoundIds.add(sampleId)
+                    }
+                }
+            }
 
         vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val manager = appContext.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+            val manager = safeAppContext.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
             manager?.defaultVibrator
         } else {
             @Suppress("DEPRECATION")
-            appContext.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            safeAppContext.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
         }
 
-        preloadAudioAssets(appContext)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            vibrator?.let { vib ->
+                try {
+                    val rFlags = vib.arePrimitivesSupported(
+                        VibrationEffect.Composition.PRIMITIVE_TICK,
+                        VibrationEffect.Composition.PRIMITIVE_CLICK,
+                        VibrationEffect.Composition.PRIMITIVE_QUICK_RISE,
+                        VibrationEffect.Composition.PRIMITIVE_QUICK_FALL
+                    )
+                    supportsTick = rFlags.getOrElse(0) { false }
+                    supportsClick = rFlags.getOrElse(1) { false }
+                    supportsQuickRise = rFlags.getOrElse(2) { false }
+                    supportsQuickFall = rFlags.getOrElse(3) { false }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        val sFlags = vib.arePrimitivesSupported(
+                            VibrationEffect.Composition.PRIMITIVE_LOW_TICK,
+                            VibrationEffect.Composition.PRIMITIVE_THUD
+                        )
+                        supportsLowTick = sFlags.getOrElse(0) { false }
+                        supportsThud = sFlags.getOrElse(1) { false }
+                    }
+                } catch (_: Throwable) {
+                    supportsTick = false
+                    supportsClick = false
+                    supportsLowTick = false
+                    supportsThud = false
+                    supportsQuickRise = false
+                    supportsQuickFall = false
+                }
+            }
+        }
+
+        audioScope.launch(Dispatchers.IO) {
+            preloadAudioAssets(safeAppContext)
+        }
+    }
+
+    private fun loadSoundDeduplicated(pool: SoundPool, context: Context, @RawRes resId: Int): Int {
+        if (resId == 0) return 0
+        rawResToSoundId[resId]?.let { return it }
+        return try {
+            val loaded = pool.load(context, resId, 1)
+            if (loaded != 0) {
+                rawResToSoundId.putIfAbsent(resId, loaded) ?: loaded
+            } else {
+                0
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed preloading sound resId=$resId", e)
+            0
+        }
+    }
+
+    private fun preloadVoicePack(context: Context, pack: VoicePackId) {
+        val pool = soundPool ?: return
+        if (!loadedVoicePacks.add(pack)) return
+        val packIndex = pack.ordinal
+        VoxAction.entries.forEachIndexed { actionIndex, action ->
+            val resId = getVoxResourceId(pack, action)
+            if (resId != 0) {
+                voxSoundMatrix[packIndex][actionIndex] = loadSoundDeduplicated(pool, context, resId)
+            }
+        }
     }
 
     private fun preloadAudioAssets(context: Context) {
         val pool = soundPool ?: return
 
-        // 1. Preload SFX Assets
+        // 1. Preload deduplicated SFX Assets off the main thread
         SfxType.entries.forEachIndexed { index, sfx ->
-            try {
-                val resId = getSfxResourceId(sfx)
-                if (resId != 0) {
-                    val soundId = pool.load(context, resId, 1)
-                    sfxSoundIds[index] = soundId
-                }
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed preloading SFX: ${sfx.name}", e)
+            val resId = getSfxResourceId(sfx)
+            if (resId != 0) {
+                sfxSoundIds[index] = loadSoundDeduplicated(pool, context, resId)
             }
         }
 
-        // 2. Preload 64 VOX Assets (4 Packs x 16 Lines)
-        VoicePackId.entries.forEachIndexed { packIndex, pack ->
-            VoxAction.entries.forEachIndexed { actionIndex, action ->
-                val resId = getVoxResourceId(pack, action)
-                if (resId != 0) {
-                    voxSoundMatrix[packIndex][actionIndex] = pool.load(context, resId, 1)
-                }
-            }
+        // 2. Preload DEFAULT fallback + active VOX pack only (additional packs load lazily on equip)
+        preloadVoicePack(context, VoicePackId.DEFAULT)
+        if (activeVoicePack != VoicePackId.DEFAULT) {
+            preloadVoicePack(context, activeVoicePack)
         }
     }
 
@@ -346,11 +442,13 @@ object SfxManager {
         // Global minimum gap between ANY vox lines to prevent overlap/clipping
         if (now - lastVoxTimestamp < MIN_VOX_GAP_MS) return
 
-        if (activeVoxStreamId != 0) {
-            if (action.priority.level < activeVoxPriority.level && (now - lastVoxTimestamp) < action.cooldownMs) {
+        val isPreviousStillPlaying = activeVoxStreamId != 0 && now < activeVoxEndTimestamp
+        if (isPreviousStillPlaying) {
+            if (action.priority.level < activeVoxPriority.level) {
                 return
             }
             soundPool?.stop(activeVoxStreamId)
+            activeVoxStreamId = 0
         } else if ((now - lastVoxTimestamp) < action.cooldownMs) {
             return
         }
@@ -399,10 +497,11 @@ object SfxManager {
         }
 
         // 3. Play Priority VOX
+        val effectiveVoxVol = (voxVolume * voxVolumeScale).coerceIn(0f, 1f)
         val streamId = soundPool?.play(
             soundId,
-            voxVolume * voxVolumeScale,
-            voxVolume * voxVolumeScale,
+            effectiveVoxVol,
+            effectiveVoxVol,
             action.priority.level + 10, // Increased priority
             0,
             1.0f
@@ -412,6 +511,7 @@ object SfxManager {
             activeVoxStreamId = streamId
             activeVoxPriority = action.priority
             lastVoxTimestamp = now
+            activeVoxEndTimestamp = now + speechDurationMs
         }
     }
 
@@ -459,9 +559,11 @@ object SfxManager {
         overridePitch: Float = pitchRate,
         pitchJitter: Float = 0.0f,
         priority: Int = 1,
-        volumeMultiplier: Float = 1.0f
+        volumeMultiplier: Float = 1.0f,
+        bypassVoxDucking: Boolean = false
     ) {
-        if (isSfxMuted || soundPool == null) return
+        val pool = soundPool
+        if (isSfxMuted || pool == null) return
         val index = type.ordinal
         if (index >= sfxSoundIds.size) {
             Log.w(TAG, "SfxType $type (index $index) out of bounds. Skipping playback.")
@@ -476,26 +578,37 @@ object SfxManager {
             lastCarouselSwipeTimestamp = now
         }
 
-        val effectivePitch = if (overridePitch != 1.0f) overridePitch else pitchRate
+        val tunedDefaultPitch = when (type) {
+            SfxType.UI_BACK, SfxType.UI_CANCEL -> 0.88f
+            SfxType.STAR_REWARD -> 0.84f
+            SfxType.RANK_CHIME -> 0.86f
+            SfxType.STAR_TOGGLE -> 0.88f
+            else -> 1.0f
+        }
+        val requestedPitch = if (overridePitch != 1.0f) overridePitch else pitchRate
+        val effectivePitch = if (requestedPitch == 1.0f) tunedDefaultPitch else requestedPitch
         val finalPitch = if (pitchJitter > 0f) {
             effectivePitch + (Math.random().toFloat() * pitchJitter * 2 - pitchJitter)
         } else {
             effectivePitch
         }.coerceIn(0.5f, 2.0f)
 
-        // Integrated dynamic VOX ducking factor:
-        val finalVolume = (sfxVolume * volume * volumeMultiplier * sfxVolumeScale * activeVoxDuckingFactor).coerceIn(0f, 1f)
-        soundPool?.play(soundId, finalVolume, finalVolume, priority, 0, finalPitch)
+        val duckFactor = if (bypassVoxDucking) maxOf(activeVoxDuckingFactor, 0.88f) else activeVoxDuckingFactor
+        val finalVolume = (sfxVolume * volume * volumeMultiplier * sfxVolumeScale * duckFactor).coerceIn(0f, 0.95f)
+        val streamId = pool.play(soundId, finalVolume, finalVolume, priority, 0, finalPitch)
+        if (streamId == 0 && priority >= 5 && loadedSoundIds.contains(soundId)) {
+            pool.play(soundId, finalVolume, finalVolume, priority + 2, 0, finalPitch)
+        }
     }
 
     fun playTilePickup() {
-        playSfx(SfxType.TILE_PICKUP, overridePitch = 1.0f, volumeMultiplier = 1.0f)
-        triggerHaptic(HapticType.LIGHT_TICK)
+        playSfx(SfxType.TILE_PICKUP, overridePitch = 0.94f, volumeMultiplier = 1.0f, priority = 3)
+        triggerHaptic(HapticType.PICKUP)
     }
 
     fun playPlacementSound(isSpecial: Boolean = false, skinId: String? = null) {
         if (isSpecial) {
-            playSfx(SfxType.SPECIAL_BLOCK_PLACE, overridePitch = 1.0f, volumeMultiplier = 1.0f)
+            playSfx(SfxType.SPECIAL_BLOCK_PLACE, overridePitch = 0.95f, volumeMultiplier = 1.0f, priority = 4)
             triggerHaptic(HapticType.CLICK)
             return
         }
@@ -503,19 +616,103 @@ object SfxManager {
         val skinSfx = when (skinId?.lowercase()) {
             "skin_titan", "metal", "chrome", "forge" -> SfxType.SKIN_METAL_PLACE
             "skin_solar", "solar", "gold" -> SfxType.SKIN_SOLAR_PLACE
-            else -> null // Default and Midnight Glass play the original block placement sound
+            else -> null
         }
 
         val placeType = skinSfx ?: if (placeAlternateFlag) SfxType.BLOCK_PLACE_2 else SfxType.BLOCK_PLACE_3
         placeAlternateFlag = !placeAlternateFlag
 
-        playSfx(placeType, pitchJitter = 0.04f, volumeMultiplier = 1.0f)
-        playSfx(SfxType.TILE_DROP, volumeMultiplier = 0.9f)
+        playSfx(placeType, overridePitch = 0.94f, pitchJitter = 0.03f, volumeMultiplier = 1.0f, priority = 3)
+        playSfx(SfxType.TILE_DROP, overridePitch = 0.92f, volumeMultiplier = 0.85f, priority = 3)
+        triggerHaptic(HapticType.LIGHT_TICK)
+    }
+
+    fun playPhaseReserveSwap(isDeployingFromReserve: Boolean) {
+        if (isDeployingFromReserve) {
+            playSfx(
+                SfxType.AIRLOCK_OPEN,
+                volume = 0.74f,
+                overridePitch = 0.94f,
+                priority = 6,
+                bypassVoxDucking = true
+            )
+            playSfx(
+                SfxType.SKIN_METAL_PLACE,
+                volume = 0.88f,
+                overridePitch = 0.92f,
+                priority = 6,
+                bypassVoxDucking = true
+            )
+            triggerHaptic(HapticType.CLICK)
+        } else {
+            playSfx(
+                SfxType.AIRLOCK_CLOSE,
+                volume = 0.72f,
+                overridePitch = 0.90f,
+                priority = 6,
+                bypassVoxDucking = true
+            )
+            playSfx(
+                SfxType.SKIN_METAL_PLACE,
+                volume = 0.85f,
+                overridePitch = 0.84f,
+                priority = 6,
+                bypassVoxDucking = true
+            )
+            playSfx(
+                SfxType.CARD_SLAM,
+                volume = 0.50f,
+                overridePitch = 0.74f,
+                priority = 5,
+                bypassVoxDucking = true
+            )
+            triggerHaptic(HapticType.MAGNETIC_SNAP)
+        }
+    }
+
+    fun playPulseNodeArmed() {
+        playSfx(
+            SfxType.STASIS_FIELD,
+            volume = 0.42f,
+            overridePitch = 0.82f,
+            priority = 5,
+            bypassVoxDucking = true
+        )
+        playSfx(
+            SfxType.SKIN_METAL_PLACE,
+            volume = 0.78f,
+            overridePitch = 0.88f,
+            priority = 5,
+            bypassVoxDucking = true
+        )
+    }
+
+    fun playBackAction() {
+        playSfx(
+            SfxType.UI_CANCEL,
+            volume = 0.78f,
+            overridePitch = 0.88f,
+            priority = 5,
+            bypassVoxDucking = true
+        )
+        playSfx(
+            SfxType.UI_CLICK,
+            volume = 0.42f,
+            overridePitch = 0.76f,
+            priority = 4,
+            bypassVoxDucking = true
+        )
         triggerHaptic(HapticType.LIGHT_TICK)
     }
 
     fun playSnapTick() {
         // Left intentionally empty to keep dragging silent
+    }
+
+    fun calculateHarmonicPitch(comboStreak: Int): Float {
+        if (comboStreak <= 1) return DARK_CYBER_PITCH_LADDER[0]
+        val idx = (comboStreak - 1).coerceIn(0, DARK_CYBER_PITCH_LADDER.lastIndex)
+        return DARK_CYBER_PITCH_LADDER[idx]
     }
 
     fun playLineClear(themeKey: String?, totalLines: Int, comboStreak: Int) {
@@ -526,31 +723,161 @@ object SfxManager {
             else -> SfxType.CLEAR_DIGITAL
         }
 
-        // Musical Audio Ladder (C-E-G-B-C scale mapping)
-        val pitch = when (comboStreak) {
-            1 -> 1.00f // C4
-            2 -> 1.26f // E4
-            3 -> 1.50f // G4
-            4 -> 1.88f // B4
-            5 -> 2.00f // C5
-            else -> 1.0f + (comboStreak * 0.1f).coerceAtMost(1.0f)
-        }
-        playSfx(clearSfx, overridePitch = pitch, priority = 2)
+        val pitch = calculateHarmonicPitch(comboStreak)
 
-        if (totalLines >= 3) {
-            playSfx(SfxType.LIGHTNING_STRIKE, priority = 3)
-            triggerHaptic(HapticType.SURGE_EXPLOSION)
-        } else {
-            triggerHaptic(HapticType.HEAVY_IMPACT)
+        // Guarantee crisp punchy clear audio even when VOX ducks SFX or default sfx_clear_glass is soft
+        when (clearSfx) {
+            SfxType.CLEAR_GLASS -> {
+                playSfx(
+                    SfxType.CLEAR_GLASS,
+                    volume = 1.0f,
+                    overridePitch = pitch,
+                    priority = 8,
+                    volumeMultiplier = 1.25f,
+                    bypassVoxDucking = true
+                )
+                playSfx(
+                    SfxType.CLEAR_DIGITAL,
+                    volume = 0.64f,
+                    overridePitch = pitch,
+                    priority = 8,
+                    bypassVoxDucking = true
+                )
+                playSfx(
+                    SfxType.CORE_IMPACT,
+                    volume = 0.48f,
+                    overridePitch = 0.78f,
+                    priority = 7,
+                    bypassVoxDucking = true
+                )
+            }
+            SfxType.CLEAR_FIRE, SfxType.CLEAR_VOID -> {
+                playSfx(
+                    clearSfx,
+                    volume = 1.0f,
+                    overridePitch = pitch,
+                    priority = 8,
+                    volumeMultiplier = 1.15f,
+                    bypassVoxDucking = true
+                )
+                playSfx(
+                    SfxType.CORE_IMPACT,
+                    volume = 0.42f,
+                    overridePitch = 0.78f,
+                    priority = 7,
+                    bypassVoxDucking = true
+                )
+            }
+            else -> {
+                playSfx(
+                    clearSfx,
+                    volume = 0.92f,
+                    overridePitch = pitch,
+                    priority = 8,
+                    bypassVoxDucking = true
+                )
+                playSfx(
+                    SfxType.CORE_IMPACT,
+                    volume = 0.36f,
+                    overridePitch = 0.80f,
+                    priority = 7,
+                    bypassVoxDucking = true
+                )
+            }
+        }
+
+        when {
+            totalLines >= 3 -> {
+                playSfx(
+                    SfxType.LIGHTNING_STRIKE,
+                    volume = 0.82f,
+                    overridePitch = (pitch * 0.92f).coerceIn(0.85f, 1.28f),
+                    priority = 8,
+                    bypassVoxDucking = true
+                )
+                triggerHaptic(HapticType.SURGE_EXPLOSION)
+            }
+            totalLines == 2 -> {
+                playSfx(
+                    SfxType.LASER_SWEEP,
+                    volume = 0.68f,
+                    overridePitch = (pitch * 0.90f).coerceIn(0.82f, 1.25f),
+                    priority = 7,
+                    bypassVoxDucking = true
+                )
+                triggerHaptic(HapticType.MULTI_LINE_CLEAR)
+            }
+            else -> {
+                playSfx(
+                    SfxType.SKIN_METAL_PLACE,
+                    volume = 0.55f,
+                    overridePitch = (0.85f + comboStreak * 0.03f).coerceAtMost(1.12f),
+                    priority = 7,
+                    bypassVoxDucking = true
+                )
+                triggerHaptic(HapticType.HEAVY_IMPACT)
+            }
         }
 
         if (comboStreak == 5) {
-            playSfx(SfxType.OVERDRIVE_ACTIVATE, priority = 3)
+            playSfx(
+                SfxType.OVERDRIVE_ACTIVATE,
+                volume = 0.78f,
+                overridePitch = 0.94f,
+                priority = 8,
+                bypassVoxDucking = true
+            )
         } else if (comboStreak >= 8) {
-            playSfx(SfxType.MEGA_BLITZ, priority = 4)
+            playSfx(
+                SfxType.MEGA_BLITZ,
+                volume = 0.78f,
+                overridePitch = 0.96f,
+                priority = 8,
+                bypassVoxDucking = true
+            )
         } else if (comboStreak > 1) {
-            playSfx(SfxType.LASER_SWEEP, priority = 1)
+            playSfx(
+                SfxType.LASER_SWEEP,
+                volume = 0.52f,
+                overridePitch = (pitch * 0.86f).coerceIn(0.80f, 1.22f),
+                priority = 6,
+                bypassVoxDucking = true
+            )
         }
+    }
+
+    fun playBossPhaseBreak() {
+        playSfx(SfxType.CORE_SHATTER, priority = 8, bypassVoxDucking = true)
+        playSfx(SfxType.EMP_SHOCKWAVE, volume = 0.85f, priority = 7, bypassVoxDucking = true)
+        triggerHaptic(HapticType.BOSS_PHASE_BREAK)
+    }
+
+    fun playPulseChainShockwave(chainDepth: Int, comboStreak: Int) {
+        val harmonicPitch = calculateHarmonicPitch(comboStreak + chainDepth)
+        playSfx(
+            SfxType.EMP_SHOCKWAVE,
+            volume = 0.82f,
+            overridePitch = (0.85f + chainDepth * 0.10f).coerceAtMost(1.25f),
+            priority = 8,
+            bypassVoxDucking = true
+        )
+        playSfx(
+            SfxType.CORE_IMPACT,
+            volume = 0.72f,
+            overridePitch = (0.86f + chainDepth * 0.11f).coerceAtMost(1.28f),
+            priority = 7,
+            bypassVoxDucking = true
+        )
+        if (chainDepth >= 1) {
+            playSfx(
+                SfxType.LIGHTNING_STRIKE,
+                volume = 0.82f,
+                overridePitch = harmonicPitch,
+                priority = 8,
+                bypassVoxDucking = true
+            )
+        }
+        triggerHaptic(HapticType.SURGE_EXPLOSION)
     }
 
     // --- Sensory Haptics ---
@@ -559,47 +886,139 @@ object SfxManager {
         if (isHapticsMuted) return
         val vib = vibrator?.takeIf { it.hasVibrator() } ?: return
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val effect = when (type) {
-                HapticType.LIGHT_TICK -> {
-                    // Amplitude-calibrated 12ms pulse ensures ERM motors (A16) and LRA motors (Fold 8) both produce a crisp 1-cell tick
-                    if (vib.hasAmplitudeControl()) {
-                        VibrationEffect.createOneShot(12L, 160)
-                    } else {
-                        VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val composedEffect = when (type) {
+                    HapticType.PICKUP -> when {
+                        supportsQuickRise -> VibrationEffect.startComposition()
+                            .addPrimitive(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, 0.45f)
+                            .compose()
+                        supportsTick -> VibrationEffect.startComposition()
+                            .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.55f)
+                            .compose()
+                        else -> null
                     }
-                }
-                HapticType.CLICK -> {
-                    if (vib.hasAmplitudeControl()) {
-                        VibrationEffect.createOneShot(18L, 210)
-                    } else {
-                        VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK)
+                    HapticType.MAGNETIC_SNAP -> when {
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && supportsLowTick -> VibrationEffect.startComposition()
+                            .addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, 0.72f)
+                            .compose()
+                        supportsClick -> VibrationEffect.startComposition()
+                            .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.55f)
+                            .compose()
+                        else -> null
                     }
-                }
-                HapticType.HEAVY_IMPACT -> {
-                    if (vib.hasAmplitudeControl()) {
-                        VibrationEffect.createOneShot(32L, 255)
-                    } else {
-                        VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK)
+                    HapticType.MULTI_LINE_CLEAR -> when {
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && supportsThud && supportsClick -> VibrationEffect.startComposition()
+                            .addPrimitive(VibrationEffect.Composition.PRIMITIVE_THUD, 0.85f)
+                            .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 1.0f, 30)
+                            .addPrimitive(VibrationEffect.Composition.PRIMITIVE_THUD, 1.0f, 25)
+                            .compose()
+                        supportsClick && supportsQuickRise -> VibrationEffect.startComposition()
+                            .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.9f)
+                            .addPrimitive(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, 0.95f, 28)
+                            .compose()
+                        else -> null
                     }
+                    HapticType.SURGE_EXPLOSION -> when {
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && supportsThud && supportsQuickRise -> VibrationEffect.startComposition()
+                            .addPrimitive(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, 0.9f)
+                            .addPrimitive(VibrationEffect.Composition.PRIMITIVE_THUD, 1.0f, 20)
+                            .addPrimitive(VibrationEffect.Composition.PRIMITIVE_THUD, 1.0f, 35)
+                            .compose()
+                        supportsClick -> VibrationEffect.startComposition()
+                            .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 1.0f)
+                            .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 1.0f, 35)
+                            .compose()
+                        else -> null
+                    }
+                    HapticType.BOSS_PHASE_BREAK -> when {
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && supportsThud && supportsQuickFall -> VibrationEffect.startComposition()
+                            .addPrimitive(VibrationEffect.Composition.PRIMITIVE_THUD, 1.0f)
+                            .addPrimitive(VibrationEffect.Composition.PRIMITIVE_QUICK_FALL, 0.95f, 25)
+                            .addPrimitive(VibrationEffect.Composition.PRIMITIVE_THUD, 1.0f, 35)
+                            .compose()
+                        supportsClick && supportsQuickFall -> VibrationEffect.startComposition()
+                            .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 1.0f)
+                            .addPrimitive(VibrationEffect.Composition.PRIMITIVE_QUICK_FALL, 1.0f, 30)
+                            .compose()
+                        else -> null
+                    }
+                    else -> null
                 }
-                HapticType.DOUBLE_CRACK -> VibrationEffect.createWaveform(longArrayOf(0, 20, 35, 30), intArrayOf(0, 180, 0, 255), -1)
-                HapticType.SURGE_EXPLOSION -> VibrationEffect.createWaveform(longArrayOf(0, 30, 25, 60), intArrayOf(0, 200, 0, 255), -1)
+                if (composedEffect != null) {
+                    vib.vibrate(composedEffect)
+                    return
+                }
             }
-            vib.vibrate(effect)
-        } else {
-            @Suppress("DEPRECATION")
-            when (type) {
-                HapticType.LIGHT_TICK -> vib.vibrate(12)
-                HapticType.CLICK -> vib.vibrate(25)
-                HapticType.HEAVY_IMPACT -> vib.vibrate(50)
-                HapticType.DOUBLE_CRACK -> vib.vibrate(longArrayOf(0, 20, 35, 30), -1)
-                HapticType.SURGE_EXPLOSION -> vib.vibrate(longArrayOf(0, 30, 25, 60), -1)
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val effect = when (type) {
+                    HapticType.PICKUP -> {
+                        if (vib.hasAmplitudeControl()) {
+                            VibrationEffect.createOneShot(10L, 125)
+                        } else {
+                            VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)
+                        }
+                    }
+                    HapticType.MAGNETIC_SNAP -> {
+                        if (vib.hasAmplitudeControl()) {
+                            VibrationEffect.createOneShot(14L, 175)
+                        } else {
+                            VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)
+                        }
+                    }
+                    HapticType.LIGHT_TICK -> {
+                        if (vib.hasAmplitudeControl()) {
+                            VibrationEffect.createOneShot(12L, 160)
+                        } else {
+                            VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)
+                        }
+                    }
+                    HapticType.CLICK -> {
+                        if (vib.hasAmplitudeControl()) {
+                            VibrationEffect.createOneShot(18L, 210)
+                        } else {
+                            VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK)
+                        }
+                    }
+                    HapticType.HEAVY_IMPACT -> {
+                        if (vib.hasAmplitudeControl()) {
+                            VibrationEffect.createOneShot(32L, 255)
+                        } else {
+                            VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK)
+                        }
+                    }
+                    HapticType.DOUBLE_CRACK -> VibrationEffect.createWaveform(longArrayOf(0, 20, 35, 30), intArrayOf(0, 180, 0, 255), -1)
+                    HapticType.MULTI_LINE_CLEAR -> VibrationEffect.createWaveform(longArrayOf(0, 22, 28, 34, 22, 46), intArrayOf(0, 190, 0, 235, 0, 255), -1)
+                    HapticType.SURGE_EXPLOSION -> VibrationEffect.createWaveform(longArrayOf(0, 30, 25, 60), intArrayOf(0, 200, 0, 255), -1)
+                    HapticType.BOSS_PHASE_BREAK -> VibrationEffect.createWaveform(longArrayOf(0, 40, 28, 55, 25, 72), intArrayOf(0, 255, 0, 215, 0, 255), -1)
+                }
+                vib.vibrate(effect)
+            } else {
+                @Suppress("DEPRECATION")
+                when (type) {
+                    HapticType.PICKUP -> vib.vibrate(10)
+                    HapticType.MAGNETIC_SNAP, HapticType.LIGHT_TICK -> vib.vibrate(14)
+                    HapticType.CLICK -> vib.vibrate(25)
+                    HapticType.HEAVY_IMPACT -> vib.vibrate(50)
+                    HapticType.DOUBLE_CRACK -> vib.vibrate(longArrayOf(0, 20, 35, 30), -1)
+                    HapticType.MULTI_LINE_CLEAR -> vib.vibrate(longArrayOf(0, 22, 28, 34, 22, 46), -1)
+                    HapticType.SURGE_EXPLOSION -> vib.vibrate(longArrayOf(0, 30, 25, 60), -1)
+                    HapticType.BOSS_PHASE_BREAK -> vib.vibrate(longArrayOf(0, 40, 28, 55, 25, 72), -1)
+                }
             }
-        }
+        } catch (_: Throwable) {}
     }
 
     // --- Preview Methods ---
+
+    fun stopVoxAudition() {
+        val pool = soundPool ?: return
+        if (activeVoxStreamId != 0) {
+            pool.stop(activeVoxStreamId)
+            activeVoxStreamId = 0
+        }
+    }
 
     fun auditionVoxPack(voxId: String, action: VoxAction = VoxAction.OVERDRIVE) {
         val pool = soundPool ?: return
@@ -722,10 +1141,23 @@ object SfxManager {
     }
 
     fun release() {
+        sfxDuckJob?.cancel()
+        sfxDuckJob = null
+        activeVoxDuckingFactor = 1.0f
+        supportsTick = false
+        supportsClick = false
+        supportsLowTick = false
+        supportsThud = false
+        supportsQuickRise = false
+        supportsQuickFall = false
         soundPool?.release()
         soundPool = null
         sfxSoundIds.fill(0)
         voxSoundMatrix.forEach { it.fill(0) }
+        rawResToSoundId.clear()
+        loadedVoicePacks.clear()
         activeVoxStreamId = 0
+        activeVoxEndTimestamp = 0L
+        appContext = null
     }
 }

@@ -27,7 +27,9 @@ import androidx.compose.ui.unit.sp
 import com.example.gridsurge.R
 import com.example.gridsurge.audio.SfxManager
 import com.example.gridsurge.audio.SfxType
+import com.example.gridsurge.friends.model.CasualDuelRuleset
 import com.example.gridsurge.game.clash.engine.RivalMatchmakingRegistry
+import com.example.gridsurge.game.clash.model.ClashRankCalculator
 import com.example.gridsurge.game.clash.model.RivalCombatant
 import com.example.gridsurge.game.clash.network.model.LiveMatchmakingPhase
 import com.example.gridsurge.ui.dialogs.CyberAvatarRegistry
@@ -47,23 +49,20 @@ fun LiveClashMatchmakingTerminal(
     countdownRemainingSec: Int,
     onCancelQueue: () -> Unit,
     localCallsign: String = "OPERATOR_01",
-    playerLevel: Int = 32,
-    playerWinLoss: String = "62% W/L",
+    playerLevel: Int = 1,
+    playerWinLoss: String = "0W-0L (0%)",
     localAvatarResId: Int = R.drawable.avatar_caucasian_male,
-    localEquippedBadges: List<OperatorFeatBadge> = listOf(
-        OperatorFeatBadge.DECA_SURGE,
-        OperatorFeatBadge.GRID_NULLIFIER,
-        OperatorFeatBadge.FOUNDER
-    ),
+    localEquippedBadges: List<OperatorFeatBadge> = emptyList(),
+    localActiveTitle: String = "GRID INITIATE",
+    localWinStreak: Int = 0,
+    isCasualDuel: Boolean = false,
+    casualRuleset: CasualDuelRuleset = CasualDuelRuleset.STANDARD,
+    h2hBannerText: String? = null,
     modifier: Modifier = Modifier
 ) {
     if (phase == LiveMatchmakingPhase.STAGING_COUNTDOWN && matchedRival != null) {
-        val playerTier = RivalMatchmakingRegistry.generateOpponent(playerMmr).tierTitle
-        val playerCrestResId = when {
-            playerMmr >= 2000 -> R.drawable.ic_rank_crest_gold
-            playerMmr >= 1500 -> R.drawable.ic_rank_crest_silver
-            else -> R.drawable.ic_rank_crest_bronze
-        }
+        val playerTier = ClashRankCalculator.getRankInfo(playerMmr).tierTitle
+        val playerCrestResId = ClashRankCalculator.getRankInfo(playerMmr).badgeCrestResId
         val playerCard = OperatorCardData(
             callsign = localCallsign.ifBlank { "OPERATOR_01" },
             level = playerLevel,
@@ -73,20 +72,20 @@ fun LiveClashMatchmakingTerminal(
             equippedBadges = localEquippedBadges,
             isLocalPlayer = true,
             avatarResId = localAvatarResId,
-            rankCrestResId = playerCrestResId
+            rankCrestResId = playerCrestResId,
+            activeTitle = localActiveTitle,
+            winStreak = localWinStreak
         )
 
         val rivalBadges = remember(matchedRival.equippedBadgeIds) {
             val ids = matchedRival.equippedBadgeIds
-            if (ids.isNotEmpty()) {
-                ids.map { OperatorFeatBadge.fromId(it) }.distinct()
-            } else {
-                listOf(OperatorFeatBadge.DECA_SURGE, OperatorFeatBadge.GRID_NULLIFIER, OperatorFeatBadge.FOUNDER)
-            }
+            ids.mapNotNull { OperatorFeatBadge.fromId(it) }.distinct()
         }
 
-        val rivalLevel = (matchedRival.currentMmr / 38).coerceIn(14, 99)
-        val rivalWinPct = (52 + (matchedRival.currentMmr % 18)).coerceIn(48, 89)
+        val rivalTotalGames = matchedRival.victories + matchedRival.defeats
+        val rivalLevel = matchedRival.level.takeIf { it > 0 } ?: if (rivalTotalGames > 0) ((rivalTotalGames / 5) + 1).coerceIn(1, 99) else 1
+        val rivalWinLossStr = ClashRankCalculator.formatWinLossRecord(matchedRival.victories, matchedRival.defeats)
+
         val rivalAvatarPreset = remember(matchedRival.avatarKey) {
             if (matchedRival.avatarKey.isNotBlank()) {
                 CyberAvatarRegistry.getPresetById(matchedRival.avatarKey)
@@ -94,30 +93,65 @@ fun LiveClashMatchmakingTerminal(
                 CyberAvatarRegistry.PRESETS.first()
             }
         }
-        val rivalCrestResId = when {
-            matchedRival.currentMmr >= 2000 -> R.drawable.ic_rank_crest_gold
-            matchedRival.currentMmr >= 1500 -> R.drawable.ic_rank_crest_silver
-            else -> R.drawable.ic_rank_crest_bronze
-        }
+        val rivalCrestResId = ClashRankCalculator.getRankInfo(matchedRival.currentMmr).badgeCrestResId
 
         val rivalCard = OperatorCardData(
             callsign = matchedRival.callsign,
             level = rivalLevel,
-            tierTitle = matchedRival.tierTitle,
+            tierTitle = ClashRankCalculator.getRankInfo(matchedRival.currentMmr).tierTitle,
             mmr = matchedRival.currentMmr,
-            winLossRatio = "$rivalWinPct% W/L",
+            winLossRatio = rivalWinLossStr,
             equippedBadges = rivalBadges,
             isLocalPlayer = false,
             avatarResId = rivalAvatarPreset.iconRes,
-            rankCrestResId = rivalCrestResId
+            rankCrestResId = rivalCrestResId,
+            activeTitle = matchedRival.tierTitle
         )
 
         BlitzClashVersusSplash(
             playerCard = playerCard,
             rivalCard = rivalCard,
             countdownRemainingSec = countdownRemainingSec,
+            isCasualDuel = isCasualDuel,
+            casualRuleset = casualRuleset,
+            h2hBannerText = h2hBannerText,
             modifier = modifier
         )
+        return
+    }
+
+    if (isCasualDuel) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(Color(0xF502050A))
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                androidx.compose.material3.CircularProgressIndicator(
+                    color = Color(0xFFFFD600),
+                    strokeWidth = 3.dp,
+                    modifier = Modifier.size(38.dp)
+                )
+                Text(
+                    text = "LINKING PRIVATE FRIEND ARENA",
+                    color = Color(0xFFFFD600),
+                    fontSize = 14.sp,
+                    fontFamily = OrbitronFontFamily,
+                    fontWeight = FontWeight.Black
+                )
+                Text(
+                    text = "${casualRuleset.label} • ${casualRuleset.description}",
+                    color = Color(0xFF9EB5CF),
+                    fontSize = 11.sp,
+                    fontFamily = ChakraPetchFontFamily
+                )
+            }
+        }
         return
     }
 

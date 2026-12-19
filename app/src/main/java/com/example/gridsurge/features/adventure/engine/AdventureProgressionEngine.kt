@@ -27,14 +27,22 @@ class AdventureProgressionEngine {
         clearHazards()
 
         bossState = if (isBoss) {
+            val pylonCoords = blueprint.initialCores
+                .filterNot { it.row == 3 && it.col == 3 }
+                .map { it.row to it.col }
+                .ifEmpty { listOf(1 to 1, 1 to 6, 6 to 1, 6 to 6) }
+            val bossCoreHits = blueprint.initialCores
+                .firstOrNull { it.row == 3 && it.col == 3 }
+                ?.maxHits
+                ?.coerceAtLeast(1) ?: 4
             BossThreatState(
                 bossId = "SECTOR_${blueprint.sectorId}_BOSS",
                 phase = BossPhaseState.SHIELDED,
-                maxHp = 4,
-                currentHp = 4,
-                pylonsRemaining = 4,
+                maxHp = bossCoreHits,
+                currentHp = bossCoreHits,
+                pylonsRemaining = pylonCoords.size,
                 movesUntilOvercharge = hazardInterval,
-                activeTetherTargetCoords = listOf(1 to 1, 1 to 6, 6 to 1, 6 to 6)
+                activeTetherTargetCoords = pylonCoords
             )
         } else {
             BossThreatState(phase = BossPhaseState.DORMANT)
@@ -84,20 +92,8 @@ class AdventureProgressionEngine {
      */
     fun registerCoreHit(row: Int, col: Int, isWarpDetonation: Boolean): Boolean {
         if (bossState.phase == BossPhaseState.SHIELDED) {
-            val isPylon = bossState.activeTetherTargetCoords.contains(row to col)
-            if (isPylon) {
-                val remainingPylons = Math.max(0, bossState.pylonsRemaining - 1)
-                val updatedTethers = bossState.activeTetherTargetCoords.filterNot { it.first == row && it.second == col }
-                val nextPhase = if (remainingPylons == 0) BossPhaseState.VULNERABLE else BossPhaseState.SHIELDED
-                bossState = bossState.copy(
-                    pylonsRemaining = remainingPylons,
-                    phase = nextPhase,
-                    activeTetherTargetCoords = updatedTethers
-                )
-                return true
-            }
-            // Boss center cannot be damaged while shielded
-            return false
+            // Allow hits on any pylon; shield central boss core until all pylons are neutralized
+            return bossState.activeTetherTargetCoords.contains(row to col)
         } else if (bossState.phase == BossPhaseState.VULNERABLE) {
             val damage = if (isWarpDetonation) 1 else 2
             val nextHp = Math.max(0, bossState.currentHp - damage)
@@ -111,6 +107,24 @@ class AdventureProgressionEngine {
             return true
         }
         return false
+    }
+
+    fun onPylonNeutralized(row: Int, col: Int) {
+        if (bossState.phase == BossPhaseState.DORMANT || bossState.phase == BossPhaseState.DEFEATED) return
+        if (!bossState.activeTetherTargetCoords.contains(row to col)) return
+
+        val updatedTethers = bossState.activeTetherTargetCoords.filterNot { it.first == row && it.second == col }
+        val remainingPylons = updatedTethers.size
+        val nextPhase = if (remainingPylons == 0 && bossState.phase == BossPhaseState.SHIELDED) {
+            BossPhaseState.VULNERABLE
+        } else {
+            bossState.phase
+        }
+        bossState = bossState.copy(
+            pylonsRemaining = remainingPylons,
+            phase = nextPhase,
+            activeTetherTargetCoords = updatedTethers
+        )
     }
 
     fun shouldSpawnQuantumWarp(

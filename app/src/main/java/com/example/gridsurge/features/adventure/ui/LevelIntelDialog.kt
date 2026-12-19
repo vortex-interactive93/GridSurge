@@ -190,7 +190,8 @@ fun LevelIntelDialog(
                     )
 
                     BenchmarkRow("★ 1", "Complete Primary: ${blueprint.objective.title}")
-                    BenchmarkRow("★ 2", "Efficiency: ≤${benchmark.moveBudgetStar2} Moves or <${benchmark.timeLimitSecStar2}s")
+                    val star2Text = if (benchmark.moveBudgetStar2 > 0) "Efficiency: ≤${benchmark.moveBudgetStar2} Moves" else "Tactical Speed: <${benchmark.timeLimitSecStar2}s"
+                    BenchmarkRow("★ 2", star2Text)
                     BenchmarkRow("★ 3", benchmark.masteryFeat.description)
                 }
 

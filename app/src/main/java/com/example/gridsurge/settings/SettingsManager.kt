@@ -10,6 +10,8 @@ import kotlinx.coroutines.flow.asStateFlow
 
 data class GameSettingsState(
     val isHapticsEnabled: Boolean = true,
+    val isReducedFlashEnabled: Boolean = false,
+    val isScreenShakeEnabled: Boolean = true,
     val bgmVolume: Float = 0.5f,
     val sfxVolume: Float = 0.8f,
     val voxVolume: Float = 1.0f
@@ -30,6 +32,8 @@ class SettingsManager private constructor(context: Context) {
     private fun loadSettings(): GameSettingsState {
         return GameSettingsState(
             isHapticsEnabled = prefs.getBoolean(KEY_HAPTICS, true),
+            isReducedFlashEnabled = prefs.getBoolean(KEY_REDUCED_FLASH, false),
+            isScreenShakeEnabled = prefs.getBoolean(KEY_SCREEN_SHAKE, true),
             bgmVolume = prefs.getFloat(KEY_BGM_VOLUME, 0.5f),
             sfxVolume = prefs.getFloat(KEY_SFX_VOLUME, 0.8f),
             voxVolume = prefs.getFloat(KEY_VOX_VOLUME, 1.0f)
@@ -38,6 +42,18 @@ class SettingsManager private constructor(context: Context) {
 
     fun toggleHaptics() {
         updateState { copy(isHapticsEnabled = !isHapticsEnabled) }
+    }
+
+    fun toggleReducedFlash() {
+        updateState { copy(isReducedFlashEnabled = !isReducedFlashEnabled) }
+    }
+
+    fun toggleScreenShake() {
+        updateState { copy(isScreenShakeEnabled = !isScreenShakeEnabled) }
+    }
+
+    fun setScreenShakeEnabled(enabled: Boolean) {
+        updateState { copy(isScreenShakeEnabled = enabled) }
     }
 
     fun setBgmVolume(volume: Float) {
@@ -62,6 +78,8 @@ class SettingsManager private constructor(context: Context) {
     private fun saveSettings(state: GameSettingsState) {
         prefs.edit()
             .putBoolean(KEY_HAPTICS, state.isHapticsEnabled)
+            .putBoolean(KEY_REDUCED_FLASH, state.isReducedFlashEnabled)
+            .putBoolean(KEY_SCREEN_SHAKE, state.isScreenShakeEnabled)
             .putFloat(KEY_BGM_VOLUME, state.bgmVolume)
             .putFloat(KEY_SFX_VOLUME, state.sfxVolume)
             .putFloat(KEY_VOX_VOLUME, state.voxVolume)
@@ -81,6 +99,8 @@ class SettingsManager private constructor(context: Context) {
 
     companion object {
         private const val KEY_HAPTICS = "key_haptics_enabled"
+        private const val KEY_REDUCED_FLASH = "key_reduced_flash_enabled"
+        private const val KEY_SCREEN_SHAKE = "key_screen_shake_enabled"
 
         private const val KEY_BGM_VOLUME = "key_bgm_volume"
         private const val KEY_SFX_VOLUME = "key_sfx_volume"

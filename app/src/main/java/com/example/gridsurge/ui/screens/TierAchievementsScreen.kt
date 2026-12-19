@@ -301,7 +301,9 @@ fun TierAchievementsScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xFF03060E))
+            .displayCutoutPadding()
             .statusBarsPadding()
+            .navigationBarsPadding()
     ) {
         Column(
             modifier = Modifier
@@ -323,7 +325,7 @@ fun TierAchievementsScreen(
                         .background(Color(0x2200E5FF))
                         .border(1.dp, Color(0xFF00E5FF), RoundedCornerShape(6.dp))
                         .clickable {
-                            SfxManager.playSfx(SfxType.MODAL_WHOOSH)
+                            SfxManager.playBackAction()
                             onBackToHub()
                         }
                         .padding(horizontal = 12.dp),
@@ -338,7 +340,12 @@ fun TierAchievementsScreen(
                     fontSize = 11.sp,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.5.sp
+                    letterSpacing = 1.5.sp,
+                    modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                 )
 
                 Box(

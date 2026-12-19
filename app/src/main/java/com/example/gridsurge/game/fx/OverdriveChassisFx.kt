@@ -1,26 +1,37 @@
 package com.example.gridsurge.game.fx
 
 import android.graphics.*
+import android.os.Build
+import androidx.core.graphics.withSave
+import com.example.gridsurge.game.render.shaders.AgslVfxShaders
 import kotlin.random.Random
 
 class OverdriveChassisFx(private val density: Float) {
 
     private val arcPath = Path()
+    private val reusableFrameRect = RectF()
+    private val shaderRect = RectF()
+    private val agslPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var chassisShader: Any? = null
+    private var shaderAttempted = false
+
+    private val colorCrimson = Color.parseColor("#FF0055")
+    private val colorMagenta = Color.parseColor("#EA80FC")
+    private val colorGold = Color.parseColor("#FFD600")
+    private val colorOrange = Color.parseColor("#FF5722")
+    private val colorCyan = Color.parseColor("#00E5FF")
+    private val colorViolet = Color.parseColor("#7C4DFF")
 
     // Pre-allocated Paints (Zero allocations in onDraw)
     private val plasmaGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
-        color = Color.parseColor("#00E5FF")
+        color = colorCyan
     }
     private val plasmaCorePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
         color = Color.WHITE
-    }
-    private val nodeOrbPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-        color = Color.parseColor("#FFF3B0")
     }
 
     private var lastArcGenTime = 0L
@@ -30,60 +41,99 @@ class OverdriveChassisFx(private val density: Float) {
         canvas: Canvas,
         gridBounds: RectF,
         comboStreak: Int,
-        now: Long
+        now: Long,
+        dt: Float = 0.016f
     ) {
-        if (comboStreak >= 4) {
+        if (comboStreak >= 3) {
             decayAlpha = 1.0f
         } else {
-            decayAlpha = (decayAlpha - 0.05f).coerceAtLeast(0f)
+            decayAlpha = (decayAlpha - (3.0f * dt)).coerceAtLeast(0f)
         }
-        
+
         if (decayAlpha <= 0f) return
 
-        val effectiveStreak = if (comboStreak >= 4) comboStreak else 4
-        val intensity = ((effectiveStreak - 3) / 4f).coerceIn(0.2f, 1.0f)
+        val effectiveStreak = if (comboStreak >= 3) comboStreak else 3
+        val intensity = ((effectiveStreak - 2) / 5f).coerceIn(0.25f, 1.0f)
         val isMaxOverdrive = effectiveStreak >= 7
 
-        // 1. Color modulation based on overdrive tier
-        val glowColor = when {
-            isMaxOverdrive -> Color.parseColor("#FF0055") // Crimson Singularity (7x+)
-            effectiveStreak >= 5 -> Color.parseColor("#FFD600") // Solar Gold (5x-6x)
-            else -> Color.parseColor("#00E5FF")             // Cyan Surge (4x)
+        // 1. Dual-color modulation based on overdrive tier
+        val (glowColor, secondaryColor) = when {
+            isMaxOverdrive -> colorCrimson to colorMagenta
+            effectiveStreak >= 5 -> colorGold to colorOrange
+            else -> colorCyan to colorViolet
         }
 
-        plasmaGlowPaint.color = glowColor
-        plasmaGlowPaint.strokeWidth = (6f * density) * (0.8f + intensity * 0.6f)
-        plasmaGlowPaint.alpha = ((160 + (intensity * 95)) * decayAlpha).toInt()
-
-        plasmaCorePaint.strokeWidth = 2f * density
-        plasmaCorePaint.alpha = (255 * decayAlpha).toInt()
-
-        // 2. Generate procedural perimeter lightning path (every 45ms)
-        if (now - lastArcGenTime > 45L) {
-            lastArcGenTime = now
-            buildPerimeterLightningPath(gridBounds, intensity)
-        }
-
-        // 3. Draw Dual-Pass Plasma Lightning
-        canvas.drawPath(arcPath, plasmaGlowPaint)
-        canvas.drawPath(arcPath, plasmaCorePaint)
-
-        // 4. Render Corner Resonator Nodes
-        val cornerRadius = 6f * density * (1f + intensity * 0.4f)
-        val corners = arrayOf(
-            PointF(gridBounds.left, gridBounds.top),
-            PointF(gridBounds.right, gridBounds.top),
-            PointF(gridBounds.right, gridBounds.bottom),
-            PointF(gridBounds.left, gridBounds.bottom)
+        reusableFrameRect.set(
+            gridBounds.left - 4f * density,
+            gridBounds.top - 4f * density,
+            gridBounds.right + 4f * density,
+            gridBounds.bottom + 4f * density
         )
 
-        corners.forEach { pt ->
-            nodeOrbPaint.color = glowColor
-            nodeOrbPaint.alpha = ((200 + (intensity * 55)) * decayAlpha).toInt()
-            canvas.drawCircle(pt.x, pt.y, cornerRadius * 1.5f, plasmaGlowPaint)
-            nodeOrbPaint.color = Color.WHITE
-            nodeOrbPaint.alpha = (255 * decayAlpha).toInt()
-            canvas.drawCircle(pt.x, pt.y, cornerRadius * 0.7f, nodeOrbPaint)
+        // 2. AGSL Liquid-Plasma Perimeter Chassis (API 33+ Hardware Canvas)
+        var drewAgsl = false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && canvas.isHardwareAccelerated) {
+            if (!shaderAttempted) {
+                shaderAttempted = true
+                chassisShader = runCatching { RuntimeShader(AgslVfxShaders.OVERDRIVE_CHASSIS_AGSL) }.getOrNull()
+            }
+            val shader = chassisShader as? RuntimeShader
+            if (shader != null) {
+                val padPx = 12f * density
+                shaderRect.set(
+                    reusableFrameRect.left - padPx,
+                    reusableFrameRect.top - padPx,
+                    reusableFrameRect.right + padPx,
+                    reusableFrameRect.bottom + padPx
+                )
+                shader.setFloatUniform("uResolution", shaderRect.width(), shaderRect.height())
+                shader.setFloatUniform("uTime", (now % 62831L) / 1000f)
+                shader.setFloatUniform(
+                    "uColorA",
+                    Color.red(glowColor) / 255f,
+                    Color.green(glowColor) / 255f,
+                    Color.blue(glowColor) / 255f,
+                    1f
+                )
+                shader.setFloatUniform(
+                    "uColorB",
+                    Color.red(secondaryColor) / 255f,
+                    Color.green(secondaryColor) / 255f,
+                    Color.blue(secondaryColor) / 255f,
+                    1f
+                )
+                shader.setFloatUniform("uIntensity", intensity * decayAlpha)
+                shader.setFloatUniform("uCornerRadius", 12f * density)
+                shader.setFloatUniform("uPadPx", padPx)
+
+                agslPaint.shader = shader
+                agslPaint.alpha = (255f * decayAlpha).toInt().coerceIn(0, 255)
+                canvas.withSave {
+                    translate(shaderRect.left, shaderRect.top)
+                    drawRect(0f, 0f, shaderRect.width(), shaderRect.height(), agslPaint)
+                }
+                agslPaint.shader = null
+                agslPaint.alpha = 255
+                drewAgsl = true
+            }
+        }
+
+        // 3. Procedural Perimeter Lightning (Primary on API < 33, electric crackling overlay at 7x+)
+        if (!drewAgsl || isMaxOverdrive) {
+            plasmaGlowPaint.color = glowColor
+            plasmaGlowPaint.strokeWidth = (if (drewAgsl) 4.2f else 6f) * density * (0.8f + intensity * 0.6f)
+            plasmaGlowPaint.alpha = (((if (drewAgsl) 125 else 160) + (intensity * 95)) * decayAlpha).toInt().coerceIn(0, 255)
+
+            plasmaCorePaint.strokeWidth = (if (drewAgsl) 1.5f else 2f) * density
+            plasmaCorePaint.alpha = ((if (drewAgsl) 195 else 255) * decayAlpha).toInt().coerceIn(0, 255)
+
+            if (now - lastArcGenTime > 45L) {
+                lastArcGenTime = now
+                buildPerimeterLightningPath(reusableFrameRect, intensity)
+            }
+
+            canvas.drawPath(arcPath, plasmaGlowPaint)
+            canvas.drawPath(arcPath, plasmaCorePaint)
         }
     }
 

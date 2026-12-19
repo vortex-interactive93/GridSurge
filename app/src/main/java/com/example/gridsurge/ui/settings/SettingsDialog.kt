@@ -35,13 +35,19 @@ import com.example.gridsurge.ui.modifiers.cyberBorderGlow
 import com.example.gridsurge.ui.theme.ChakraPetchFontFamily
 import com.example.gridsurge.ui.theme.OrbitronFontFamily
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+
 @Composable
 fun SettingsDialog(
     settingsManager: SettingsManager,
+    agentCallsign: String = "AGENT_001",
+    onReplayTutorial: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val state by settingsManager.settingsState.collectAsState()
     val context = LocalContext.current
+    val scrollState = rememberScrollState()
 
     val vibrator = remember(context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -53,16 +59,17 @@ fun SettingsDialog(
         }
     }
 
-    var config by remember(state) {
+    var config by remember(state, agentCallsign) {
         mutableStateOf(
             SystemConfigurationState(
                 bgmVolume = state.bgmVolume,
                 sfxVolume = state.sfxVolume,
                 voxVolume = state.voxVolume,
                 isHapticsEnabled = state.isHapticsEnabled,
-                isScreenShakeEnabled = true,
-                agentCallsign = "AGENT_001",
-                buildVersion = "GS-PROD-V1.4.2-B142"
+                isScreenShakeEnabled = state.isScreenShakeEnabled,
+                isReducedFlashEnabled = state.isReducedFlashEnabled,
+                agentCallsign = agentCallsign,
+                buildVersion = "GS-PROD-V${com.example.gridsurge.BuildConfig.VERSION_NAME}-B${com.example.gridsurge.BuildConfig.VERSION_CODE}"
             )
         )
     }
@@ -98,7 +105,9 @@ fun SettingsDialog(
                 .padding(20.dp)
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(scrollState),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -110,22 +119,31 @@ fun SettingsDialog(
                 ) {
                     Spacer(modifier = Modifier.width(28.dp))
 
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.weight(1f).padding(horizontal = 4.dp)
+                    ) {
                         Text(
                             text = "SYSTEM CONFIGURATION // FIRMWARE 2.4",
                             color = Color(0xFF00E5FF),
                             fontSize = 9.sp,
                             fontFamily = ChakraPetchFontFamily,
                             fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.5.sp
+                            letterSpacing = 1.5.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "AUDIO & HARDWARE HAPTICS",
+                            text = "AUDIO & HAPTICS",
                             color = Color.White,
-                            fontSize = 17.sp,
+                            fontSize = 15.sp,
                             fontFamily = OrbitronFontFamily,
                             fontWeight = FontWeight.Black,
-                            letterSpacing = 1.2.sp
+                            letterSpacing = 1.2.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                         )
                     }
 
@@ -241,6 +259,19 @@ fun SettingsDialog(
                             triggerDetent(config.isHapticsEnabled)
                             SfxManager.playSfx(SfxType.SETTING_TOGGLE)
                             config = config.copy(isScreenShakeEnabled = enabled, isDirty = true)
+                            settingsManager.setScreenShakeEnabled(enabled)
+                        }
+                    )
+
+                    TacticalSwitchCard(
+                        title = "PHOTOSENSITIVITY // REDUCED FLASH",
+                        subtitle = "Softens high-contrast strobes, laser flares, and screen flashes",
+                        enabled = config.isReducedFlashEnabled,
+                        onToggle = { enabled ->
+                            triggerDetent(config.isHapticsEnabled)
+                            SfxManager.playSfx(SfxType.SETTING_TOGGLE)
+                            config = config.copy(isReducedFlashEnabled = enabled, isDirty = true)
+                            settingsManager.toggleReducedFlash()
                         }
                     )
                 }
@@ -264,6 +295,31 @@ fun SettingsDialog(
                         fontSize = 8.sp,
                         fontFamily = ChakraPetchFontFamily
                     )
+                }
+
+                if (onReplayTutorial != null) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(42.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0x1A00E5FF))
+                            .border(1.dp, Color(0xFF00E5FF).copy(alpha = 0.7f), RoundedCornerShape(8.dp))
+                            .clickable {
+                                SfxManager.playSfx(SfxType.UI_CONFIRM)
+                                onReplayTutorial()
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "REPLAY INTERACTIVE TUTORIAL",
+                            color = Color(0xFF00E5FF),
+                            fontSize = 11.sp,
+                            fontFamily = OrbitronFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp
+                        )
+                    }
                 }
 
                 // Commitment Action Button

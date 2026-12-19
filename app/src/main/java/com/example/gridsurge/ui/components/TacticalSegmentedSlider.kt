@@ -105,7 +105,8 @@ fun TacticalSegmentedSlider(
                 .border(1.dp, Color(0xFF182436), RoundedCornerShape(6.dp))
                 .pointerInput(Unit) {
                     detectTapGestures { offset ->
-                        val ratio = (offset.x / size.width).coerceIn(0f, 1f)
+                        val trackWidth = this.size.width.toFloat().coerceAtLeast(1f)
+                        val ratio = (offset.x / trackWidth).coerceIn(0f, 1f)
                         val quantized = (ratio * 20).roundToInt() / 20f
                         currentDragValue = quantized
                         currentOnValueChange(quantized)
@@ -122,7 +123,8 @@ fun TacticalSegmentedSlider(
                         },
                         onDrag = { change, _ ->
                             change.consume()
-                            val ratio = (change.position.x / size.width).coerceIn(0f, 1f)
+                            val trackWidth = this.size.width.toFloat().coerceAtLeast(1f)
+                            val ratio = (change.position.x / trackWidth).coerceIn(0f, 1f)
                             val quantized = (ratio * 20).roundToInt() / 20f
                             val currentNotch = (quantized * totalSegments).roundToInt()
 

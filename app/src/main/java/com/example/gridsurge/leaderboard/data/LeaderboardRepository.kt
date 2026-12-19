@@ -1,66 +1,110 @@
 package com.example.gridsurge.leaderboard.data
 
-import com.example.gridsurge.armory.data.ArmoryCatalog
+import com.example.gridsurge.core.ShapeRegistry
 import com.example.gridsurge.game.glitch.DailyGlitchTier
-import com.example.gridsurge.game.model.PolyOffset
-import com.example.gridsurge.game.model.PolyShape
 import com.example.gridsurge.leaderboard.model.CloudLeaderboardEntry
 import com.example.gridsurge.leaderboard.model.GameModeType
 import com.example.gridsurge.leaderboard.model.MatchReplayEnvelope
 import com.example.gridsurge.leaderboard.validation.DeterministicMoveValidator
 import com.example.gridsurge.leaderboard.validation.ValidationResult
 import com.example.gridsurge.network.SupabaseClientProvider
+import io.github.jan.supabase.gotrue.auth
 import io.github.jan.supabase.postgrest.from
 import io.github.jan.supabase.postgrest.query.Columns
 import io.github.jan.supabase.postgrest.query.Order
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import javax.crypto.Mac
-import javax.crypto.spec.SecretKeySpec
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+@Serializable
+private data class WeeklySettlementRecord(
+    @SerialName("user_id") val userId: String,
+    @SerialName("mode") val mode: String,
+    @SerialName("week_id") val weekId: String,
+    @SerialName("final_rank") val finalRank: Int,
+    @SerialName("stars_awarded") val starsAwarded: Int,
+    @SerialName("title_unlocked") val titleUnlocked: String
+)
 
 class LeaderboardRepository {
 
-    private val validator = DeterministicMoveValidator(
-        ArmoryCatalog.BLOCK_SKINS.map {
-            PolyShape(it.id, listOf(PolyOffset(0, 0)), 0xFF00E5FF.toInt())
-        }
-    )
-
-    private val secretSalt = "GRID_SURGE_SECURE_REPLAY_SALT_v1"
+    private val validator = DeterministicMoveValidator(ShapeRegistry.ALL_STANDARD_SHAPES)
 
     suspend fun submitVerifiedMatch(envelope: MatchReplayEnvelope): Result<Long> = withContext(Dispatchers.Default) {
-        val verifiedScore = if (envelope.moves.isNotEmpty()) {
-            val validation = validator.validateReplay(envelope)
-            if (validation is ValidationResult.Valid) validation.groundTruthScore else envelope.claimedScore
+        val validationResult = if (envelope.moves.isNotEmpty()) {
+            validator.validateReplay(envelope)
         } else {
-            envelope.claimedScore
+            null
+        }
+        val isReplayVerified = validationResult is ValidationResult.Valid
+        val verifiedScore = when (validationResult) {
+            is ValidationResult.Valid -> validationResult.groundTruthScore
+            is ValidationResult.Invalid -> return@withContext Result.failure(
+                IllegalArgumentException("Replay validation failed: ${validationResult.reason}")
+            )
+            null -> envelope.claimedScore
         }
 
-        // 2. Generate HMAC-SHA256 checksum
-        val payloadHash = generateHmacSha256("${envelope.userId}:${envelope.seed}:$verifiedScore:$secretSalt")
-
-        // 3. Fallback if Supabase is unconfigured
+        // 3. Fallback if Supabase is unconfigured or user is unauthenticated
         if (!SupabaseClientProvider.isConfigured) {
             return@withContext Result.success(verifiedScore)
         }
 
-        // 4. Commit to Supabase Table: leaderboards
+        val activeAuthUserId = try {
+            SupabaseClientProvider.client.auth.currentSessionOrNull()?.user?.id
+        } catch (_: Exception) { null }
+
+        // STRICT RULE: Leaderboard entries belong exclusively to players with an active Supabase-linked account.
+        if (activeAuthUserId.isNullOrBlank()) {
+            android.util.Log.d("LeaderboardRepo", "Unauthenticated/unlinked player; skipping cloud leaderboard submission.")
+            return@withContext Result.success(verifiedScore)
+        }
+
+        val effectiveUserId = activeAuthUserId
+        val currentWeekKey = com.example.gridsurge.game.blitz.WeeklyCycleManager.getCurrentWeekKey()
+
+        // 4. Commit to Supabase Table: leaderboards with score preservation
         try {
             val tableName = "leaderboards"
+            
+            val existingRows = try {
+                SupabaseClientProvider.client.from(tableName)
+                    .select(columns = Columns.ALL) {
+                        filter {
+                            eq("mode", envelope.mode)
+                            if (currentWeekKey.isNotBlank()) {
+                                eq("week_id", currentWeekKey)
+                            }
+                            eq("user_id", effectiveUserId)
+                        }
+                        order(column = "score", order = Order.DESCENDING)
+                        limit(5)
+                    }
+                    .decodeList<CloudLeaderboardEntry>()
+            } catch (_: Exception) { emptyList() }
+
+            val existingMaxScore = existingRows.maxOfOrNull { it.score } ?: 0L
+            val finalScore = maxOf(verifiedScore, existingMaxScore)
+
+            val existingMaxLines = existingRows.maxOfOrNull { it.wavesOrLines } ?: 0
+            val finalLines = if (finalScore == verifiedScore) maxOf(envelope.totalLinesCleared, existingMaxLines) else existingMaxLines
+
             val insertPayload = CloudLeaderboardEntry(
-                userId = envelope.userId.ifEmpty { envelope.callsign },
-                callsign = envelope.callsign,
-                score = verifiedScore,
-                wavesOrLines = envelope.totalLinesCleared,
+                userId = effectiveUserId,
+                callsign = envelope.callsign.ifBlank { existingRows.firstOrNull()?.callsign ?: "OPERATIVE" },
+                score = finalScore,
+                wavesOrLines = finalLines,
                 mode = envelope.mode,
                 tier = DailyGlitchTier.DIAMOND.name,
-                timestampUtc = System.currentTimeMillis(),
-                verified = true
+                weekId = currentWeekKey,
+                verified = isReplayVerified
             )
             
             SupabaseClientProvider.client.from(tableName).upsert(insertPayload)
-            Result.success(verifiedScore)
+            Result.success(finalScore)
         } catch (e: Exception) {
+            android.util.Log.e("LeaderboardRepo", "Leaderboard submission failed: [${e.javaClass.simpleName}] ${e.message}", e)
             Result.failure(e)
         }
     }
@@ -68,6 +112,16 @@ class LeaderboardRepository {
     suspend fun fetchLeaderboard(
         mode: GameModeType,
         currentUserId: String
+    ): Result<Pair<List<CloudLeaderboardEntry>, CloudLeaderboardEntry?>> = fetchLeaderboardForWeek(
+        mode = mode,
+        currentUserId = currentUserId,
+        weekKey = com.example.gridsurge.game.blitz.WeeklyCycleManager.getCurrentWeekKey()
+    )
+
+    suspend fun fetchLeaderboardForWeek(
+        mode: GameModeType,
+        currentUserId: String,
+        weekKey: String
     ): Result<Pair<List<CloudLeaderboardEntry>, CloudLeaderboardEntry?>> = withContext(Dispatchers.IO) {
         // Fallback to local offline data if Supabase keys are not yet configured
         if (!SupabaseClientProvider.isConfigured) {
@@ -80,16 +134,35 @@ class LeaderboardRepository {
                 .select(columns = Columns.ALL) {
                     filter {
                         eq("mode", mode.storageKey)
+                        if (weekKey.isNotBlank()) {
+                            eq("week_id", weekKey)
+                        }
                     }
                     order(column = "score", order = Order.DESCENDING)
                     limit(100)
                 }
                 .decodeList<CloudLeaderboardEntry>()
 
+            val activeAuthUserId = try {
+                SupabaseClientProvider.client.auth.currentSessionOrNull()?.user?.id ?: ""
+            } catch (_: Exception) { "" }
+
+            // Deduplicate entries by unique user_id, keeping the highest score row
+            val deduplicated = mutableListOf<CloudLeaderboardEntry>()
+            val seenKeys = mutableSetOf<String>()
+
+            for (item in response) {
+                val identityKey = if (item.userId.isNotBlank()) item.userId.lowercase() else item.callsign.trim().lowercase()
+                if (identityKey.isNotBlank() && seenKeys.add(identityKey)) {
+                    deduplicated.add(item)
+                }
+            }
+
             var currentUserEntry: CloudLeaderboardEntry? = null
-            val rankedEntries = response.mapIndexed { index, item ->
+            val rankedEntries = deduplicated.mapIndexed { index, item ->
                 val rank = index + 1
-                val isCurrent = (item.userId == currentUserId)
+                // STRICT RULE: Only mark isCurrentUser = true if activeAuthUserId is non-blank AND matches item.userId
+                val isCurrent = activeAuthUserId.isNotBlank() && item.userId == activeAuthUserId
 
                 val tier = when {
                     rank <= 1 -> DailyGlitchTier.GRANDMASTER
@@ -104,15 +177,17 @@ class LeaderboardRepository {
                     tier = tier.name,
                     isCurrentUser = isCurrent
                 )
-                if (isCurrent) currentUserEntry = entry
+                if (isCurrent && currentUserEntry == null) currentUserEntry = entry
                 entry
             }
 
+            // Ensure currentUserEntry matches the exact item in rankedEntries if present
+            currentUserEntry = rankedEntries.firstOrNull { it.isCurrentUser } ?: currentUserEntry
+
             Result.success(Pair(rankedEntries, currentUserEntry))
         } catch (e: Exception) {
-            // Return offline cache on network error
-            val offlineData = getMockOfflineLeaderboard(mode, currentUserId)
-            Result.success(offlineData)
+            android.util.Log.e("LeaderboardRepo", "Leaderboard fetch error: [${e.javaClass.simpleName}] ${e.message}", e)
+            Result.failure(e)
         }
     }
 
@@ -123,11 +198,55 @@ class LeaderboardRepository {
         return Pair(emptyList(), null)
     }
 
-    private fun generateHmacSha256(data: String): String {
-        val keySpec = SecretKeySpec(secretSalt.toByteArray(Charsets.UTF_8), "HmacSHA256")
-        val mac = Mac.getInstance("HmacSHA256")
-        mac.init(keySpec)
-        val hashBytes = mac.doFinal(data.toByteArray(Charsets.UTF_8))
-        return hashBytes.joinToString("") { "%02x".format(it) }
+    suspend fun checkWeeklyRolloverSettlement(
+        profileManager: com.example.gridsurge.meta.PlayerProfileManager,
+        userId: String
+    ): List<com.example.gridsurge.meta.WeeklySettlementPayout> = withContext(Dispatchers.IO) {
+        if (!SupabaseClientProvider.isConfigured) return@withContext emptyList()
+        val activeAuthUid = try {
+            SupabaseClientProvider.client.auth.currentSessionOrNull()?.user?.id
+        } catch (_: Exception) { null }
+        if (activeAuthUid.isNullOrBlank()) return@withContext emptyList()
+        if (userId.isNotBlank() && userId != activeAuthUid) return@withContext emptyList()
+
+        val payouts = mutableListOf<com.example.gridsurge.meta.WeeklySettlementPayout>()
+        val pastWeekKeys = com.example.gridsurge.game.blitz.WeeklyCycleManager.getPastWeekKeys(4)
+
+        for (mode in GameModeType.entries) {
+            for (weekKey in pastWeekKeys) {
+                if (profileManager.isWeeklyCycleSettled(mode.storageKey, weekKey)) {
+                    continue
+                }
+
+                val fetchResult = fetchLeaderboardForWeek(mode, activeAuthUid, weekKey)
+                if (fetchResult.isFailure) {
+                    // Never mark past weeks settled when offline or timed out; retry on next online session
+                    continue
+                }
+
+                val (entries, userEntry) = fetchResult.getOrNull() ?: Pair(emptyList(), null)
+                if (userEntry != null && userEntry.rank > 0 && userEntry.score > 0L) {
+                    val payout = profileManager.settleWeeklyCycleReward(
+                        modeKey = mode.storageKey,
+                        modeDisplayName = mode.displayName,
+                        weekKey = weekKey,
+                        finalRank = userEntry.rank,
+                        userScore = userEntry.score,
+                        totalCompetitors = entries.size
+                    )
+                    if (payout != null) {
+                        payouts.add(payout)
+                        try {
+                            SupabaseClientProvider.client.from("weekly_settlements").upsert(
+                                WeeklySettlementRecord(activeAuthUid, mode.storageKey, weekKey, userEntry.rank, payout.starsAwarded, payout.titleUnlocked)
+                            )
+                        } catch (_: Exception) {}
+                    }
+                } else {
+                    profileManager.markWeeklyCycleSettled(mode.storageKey, weekKey)
+                }
+            }
+        }
+        payouts
     }
 }

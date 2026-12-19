@@ -41,12 +41,18 @@ fun OperativeHonorsScreen(
 ) {
     val stars by profileManager.starCurrency.collectAsState()
     val callsign by profileManager.callsign.collectAsState()
+    val equippedHonorBadgeId by profileManager.equippedHonorBadgeId.collectAsState()
+    val equippedHonorBannerId by profileManager.equippedHonorBannerId.collectAsState()
 
-    var profile by remember(callsign) {
-        mutableStateOf(PlayerPrestigeProfile(callsign = callsign))
+    val profile = remember(callsign, equippedHonorBadgeId, equippedHonorBannerId) {
+        PlayerPrestigeProfile(
+            callsign = callsign,
+            equippedBadgeId = equippedHonorBadgeId,
+            equippedBannerId = equippedHonorBannerId
+        )
     }
 
-    var accolades by remember { mutableStateOf(AccoladeCatalog.OPERATIVE_HONORS) }
+    val accolades = remember { AccoladeCatalog.OPERATIVE_HONORS }
     var selectedCategory by remember { mutableStateOf(HonorCategory.BLOCK_DEMOLITION) }
 
     val equippedBadge = accolades.firstOrNull { it.id == profile.equippedBadgeId }
@@ -76,6 +82,7 @@ fun OperativeHonorsScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .displayCutoutPadding()
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .padding(horizontal = 14.dp)
@@ -213,10 +220,8 @@ fun OperativeHonorsScreen(
                         isEquipped = profile.equippedBadgeId == badge.id,
                         onEquip = {
                             SfxManager.playSfx(SfxType.MODE_LOCK_IN)
-                            profile = profile.copy(
-                                equippedBadgeId = badge.id,
-                                equippedBannerId = badge.id
-                            )
+                            profileManager.equipHonorBadge(badge.id)
+                            profileManager.equipHonorBanner(badge.id)
                         }
                     )
                 }

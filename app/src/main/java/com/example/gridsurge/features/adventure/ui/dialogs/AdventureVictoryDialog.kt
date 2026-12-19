@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -31,6 +32,8 @@ import com.example.gridsurge.features.adventure.model.StarEvaluationResult
 import com.example.gridsurge.audio.SfxManager
 import com.example.gridsurge.audio.SfxType
 import com.example.gridsurge.ui.CyberChamferShape
+import com.example.gridsurge.ui.modifiers.agslHoloSurface
+import com.example.gridsurge.ui.modifiers.cyberBorderGlow
 import kotlinx.coroutines.delay
 
 @Composable
@@ -69,10 +72,16 @@ fun AdventureVictoryDialog(
             Box(
                 modifier = Modifier
                     .fillMaxWidth(0.92f)
-                    .background(
-                        brush = Brush.verticalGradient(listOf(Color(0xFF0A1322), Color(0xFF030712))),
-                        shape = CyberChamferShape
+                    .cyberBorderGlow(
+                        colors = listOf(Color(0xFF00E5FF), Color(0xFFFFD600)),
+                        strokeWidth = 2.dp,
+                        cornerRadius = 16.dp
                     )
+                    .clip(CyberChamferShape)
+                    .background(
+                        brush = Brush.verticalGradient(listOf(Color(0xFF0A1322), Color(0xFF030712)))
+                    )
+                    .agslHoloSurface(Color(0xFF00E5FF))
                     .border(1.5.dp, Color(0xFF00E5FF), CyberChamferShape)
             ) {
                 // Top-Right Close Button
@@ -108,10 +117,12 @@ fun AdventureVictoryDialog(
                         letterSpacing = 2.sp
                     )
 
+                    val localStageNum = ((levelNumber - 1) % 9) + 1
+                    val sectorNum = ((levelNumber - 1) / 9) + 1
                     Text(
-                        text = "STAGE $levelNumber SYNCHRONIZED",
+                        text = "SECTOR 0$sectorNum // STAGE 0$localStageNum SYNCHRONIZED",
                         color = Color.White,
-                        fontSize = 18.sp,
+                        fontSize = 17.sp,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Black,
                         modifier = Modifier.padding(top = 2.dp, bottom = 12.dp)
@@ -183,6 +194,29 @@ fun AdventureVictoryDialog(
                             val mins = finalTimeSeconds / 60
                             val secs = finalTimeSeconds % 60
                             Text(String.format("%02d:%02d", mins, secs), color = Color.White, fontSize = 13.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    if (isSectorBoss) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 12.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color(0x2200E5FF))
+                                .border(0.8.dp, Color(0xFF00E5FF).copy(alpha = 0.65f), RoundedCornerShape(6.dp))
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "SECTOR RUN COMPLETE // AUGMENTS RESET FOR NEXT DEPLOYMENT",
+                                color = Color(0xFF00E5FF),
+                                fontSize = 8.5.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center,
+                                letterSpacing = 0.5.sp
+                            )
                         }
                     }
 

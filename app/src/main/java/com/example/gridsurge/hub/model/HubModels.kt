@@ -23,7 +23,7 @@ enum class GameMode(
         subtitle = "INFINITE PUZZLE MATRIX",
         badgeLabel = "TACTICAL APERTURE",
         ctaLabel = "▶ DEPLOY SURGE",
-        description = "Endless deployment. Clear intersecting clusters, maintain grid stability, and maximize score multipliers.",
+        description = "Endless grid mastery. Cross-clear rows & columns to arm 3x3 Pulse Nodes.",
         primaryColor = Color(0xFF00E5FF),
         secondaryColor = Color(0xFF004D5A),
         targetScreen = Screen.GAME_CLASSIC,
@@ -32,10 +32,10 @@ enum class GameMode(
     CAMPAIGN(
         id = "mode_campaign",
         title = "SECTOR CAMPAIGN",
-        subtitle = "SECTOR 03: OVERLORD",
+        subtitle = "NEURAL INCURSION",
         badgeLabel = "TACTICAL INCURSION",
         ctaLabel = "▶ INFILTRATE SECTOR",
-        description = "Infiltrate neural nodes, purge corrupted sub-routines, and harvest boss cores across 24 sectors.",
+        description = "Infiltrate neural nodes, purge corrupted sub-routines, and harvest boss cores across 5 tactical sectors.",
         primaryColor = Color(0xFFFFB300),
         secondaryColor = Color(0xFF5A3E00),
         targetScreen = Screen.GAME_ADVENTURE,
@@ -56,10 +56,10 @@ enum class GameMode(
     TIME_BLITZ(
         id = "mode_time_blitz",
         title = "TIME BLITZ",
-        subtitle = "120S VELOCITY SURGE",
+        subtitle = "90S VELOCITY SURGE",
         badgeLabel = "OVERDRIVE CLOCK",
         ctaLabel = "▶ ENGAGE BLITZ",
-        description = "High-velocity score assault. Chain rapid line wipes to trigger 2.0x Fever Surge before the timer decays.",
+        description = "High-velocity score assault. Chain rapid line wipes to trigger 3.0x Fever Overdrive before the timer decays.",
         primaryColor = Color(0xFFD500F9),
         secondaryColor = Color(0xFF4A0057),
         targetScreen = Screen.TIME_BLITZ,
@@ -68,10 +68,10 @@ enum class GameMode(
     BLITZ_CLASH(
         id = "mode_blitz_clash",
         title = "BLITZ CLASH",
-        subtitle = "1V1 GHOST DUEL",
+        subtitle = "1V1 LIVE DUEL",
         badgeLabel = "PVP COMBAT RECON",
         ctaLabel = "▶ DUEL RIVAL",
-        description = "75-second asynchronous PvP match against operative ghost replays with EMP jammers.",
+        description = "90-second real-time PvP combat duel against live rivals with EMP sabotage.",
         primaryColor = Color(0xFFFF1744),
         secondaryColor = Color(0xFF5A0012),
         targetScreen = Screen.BLITZ_CLASH,
@@ -84,7 +84,11 @@ data class ModeTelemetry(
     val secondaryLabel: String,
     val secondaryValue: String,
     val isLocked: Boolean = false,
-    val lockRequirement: String? = null
+    val lockRequirement: String? = null,
+    val ratingMmr: Int = 500,
+    val wins: Int = 0,
+    val losses: Int = 0,
+    val winPct: Int = 0
 )
 
 data class ModeHubUiState(

@@ -56,7 +56,14 @@ object ProceduralStageGenerator {
         val twoStarSeconds = (threeStarSeconds * 1.85f).toInt()
 
         val stageName = getProceduralStageName(sectorNumber, stageNumber, rng)
-        val coreType = if (sectorNumber == 2) SectorCoreType.SOLAR_CRUCIBLE_SEC2 else SectorCoreType.CHRONO_REACTOR_SEC1
+        val normalizedSector = ((sectorNumber - 1).coerceAtLeast(0) % 5) + 1
+        val coreType = when (normalizedSector) {
+            2 -> SectorCoreType.SOLAR_CRUCIBLE_SEC2
+            3 -> SectorCoreType.CRIMSON_CIPHER_SEC3
+            4 -> SectorCoreType.BIO_CONDUIT_SEC4
+            5 -> SectorCoreType.VOID_SINGULARITY_SEC5
+            else -> SectorCoreType.CHRONO_REACTOR_SEC1
+        }
 
         return StageDefinition(
             stageId = StageId(sectorNumber, stageNumber),
@@ -107,12 +114,27 @@ object ProceduralStageGenerator {
             }
         }
 
-        while (selectedCores.size < targetCount) {
+        var fallbackAttempts = 0
+        while (selectedCores.size < targetCount && fallbackAttempts < 200) {
+            fallbackAttempts++
             val r = 1 + rng.nextInt(6)
             val c = 1 + rng.nextInt(6)
             val candidate = Pair(r, c)
             if (!selectedCores.contains(candidate) && isValidPlacement(selectedCores, candidate)) {
                 selectedCores.add(candidate)
+            }
+        }
+
+        if (selectedCores.size < targetCount) {
+            for (r in 1..6) {
+                if (selectedCores.size >= targetCount) break
+                for (c in 1..6) {
+                    if (selectedCores.size >= targetCount) break
+                    val candidate = Pair(r, c)
+                    if (!selectedCores.contains(candidate) && isValidPlacement(selectedCores, candidate)) {
+                        selectedCores.add(candidate)
+                    }
+                }
             }
         }
 

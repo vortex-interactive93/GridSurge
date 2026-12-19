@@ -12,6 +12,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -23,26 +24,69 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.gridsurge.audio.SfxManager
+import com.example.gridsurge.audio.SfxType
 import com.example.gridsurge.game.replay.MatchReplayData
 import com.example.gridsurge.game.replay.ReplayMove
+import com.example.gridsurge.game.share.CyberShareCardGenerator
 import kotlinx.coroutines.delay
+import java.util.Locale
 
 @Composable
 fun ReplayTheaterScreen(
     replayData: MatchReplayData,
+    initialMoveIndex: Int? = null,
     onClose: () -> Unit
 ) {
-    val totalDurationMs = (replayData.matchDurationSec * 1000L).coerceAtLeast(1000L)
-    var currentPlaybackTimeMs by remember { mutableLongStateOf(0L) }
+    val lastMoveTimestampMs = maxOf(
+        replayData.playerMoves.lastOrNull()?.timestampMs ?: 0L,
+        replayData.rivalMoves.lastOrNull()?.timestampMs ?: 0L
+    )
+    val totalDurationMs = maxOf(
+        replayData.matchDurationSec * 1000L,
+        lastMoveTimestampMs + 1200L
+    ).coerceAtLeast(1000L)
+
+    val bestTurn = remember(replayData) { replayData.resolveBestTurn() }
+    val peakLeadInMs = remember(replayData, bestTurn, totalDurationMs) {
+        bestTurn?.let { summary ->
+            val targetMs = summary.timestampMs
+            val prevMs = if (summary.turnIndex > 0) {
+                replayData.playerMoves.getOrNull(summary.turnIndex - 1)?.timestampMs ?: 0L
+            } else {
+                0L
+            }
+            (targetMs - 260L).coerceAtLeast(prevMs).coerceIn(0L, totalDurationMs)
+        } ?: 0L
+    }
+
+    val initialPlaybackTimeMs = remember(replayData, initialMoveIndex, peakLeadInMs, totalDurationMs) {
+        if (initialMoveIndex != null && initialMoveIndex in replayData.playerMoves.indices) {
+            val targetMs = replayData.playerMoves[initialMoveIndex].timestampMs
+            val prevMs = if (initialMoveIndex > 0) {
+                replayData.playerMoves[initialMoveIndex - 1].timestampMs
+            } else {
+                0L
+            }
+            (targetMs - 260L).coerceAtLeast(prevMs).coerceIn(0L, totalDurationMs)
+        } else {
+            0L
+        }
+    }
+
+    var currentPlaybackTimeMs by remember(replayData.matchId, initialMoveIndex) {
+        mutableLongStateOf(initialPlaybackTimeMs)
+    }
     var isPlaying by remember { mutableStateOf(true) }
     var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
 
     // Playback loop
-    LaunchedEffect(isPlaying, playbackSpeed) {
+    LaunchedEffect(isPlaying, playbackSpeed, totalDurationMs) {
         val frameIntervalMs = 33L // ~30 FPS timeline refresh
         while (isPlaying) {
             delay(frameIntervalMs)
@@ -55,16 +99,21 @@ fun ReplayTheaterScreen(
     }
 
     // Reconstruct board states and telemetry at the current timestamp
-    val playerActiveMoves = remember(currentPlaybackTimeMs) {
+    val playerActiveMoves = remember(currentPlaybackTimeMs, replayData) {
         replayData.playerMoves.filter { it.timestampMs <= currentPlaybackTimeMs }
     }
-    val rivalActiveMoves = remember(currentPlaybackTimeMs) {
+    val rivalActiveMoves = remember(currentPlaybackTimeMs, replayData) {
         replayData.rivalMoves.filter { it.timestampMs <= currentPlaybackTimeMs }
     }
 
     val currentPlayerScore = playerActiveMoves.lastOrNull()?.scoreAfterMove ?: 0L
     val currentRivalScore = rivalActiveMoves.lastOrNull()?.scoreAfterMove ?: 0L
     val lastMove = playerActiveMoves.lastOrNull()
+    val currentMoveIndex = playerActiveMoves.size - 1
+    val isAtPeakTurn = bestTurn != null && currentMoveIndex == bestTurn.turnIndex
+    val hasRivalDuel = replayData.gameMode == "BLITZ_CLASH" ||
+        replayData.rivalMoves.isNotEmpty() ||
+        replayData.finalRivalScore > 0L
 
     // 8x8 Board Reconstruction
     val gridState = remember(playerActiveMoves) {
@@ -79,35 +128,87 @@ fun ReplayTheaterScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 16.dp, vertical = 24.dp),
+                .safeDrawingPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             // --- 1. HEADER & META ---
+            val context = LocalContext.current
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "NEURAL REPLAY THEATER",
-                        color = Color(0xFF00E5FF),
+                        text = if (initialMoveIndex != null) "NEURAL HIGHLIGHT // PEAK TURN" else "NEURAL REPLAY THEATER",
+                        color = if (initialMoveIndex != null) Color(0xFFFFD700) else Color(0xFF00E5FF),
                         fontSize = 12.sp,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold,
-                        letterSpacing = 2.sp
+                        letterSpacing = 1.6.sp
                     )
                     Text(
-                        text = "MATCH ID // ${replayData.matchId}",
+                        text = "${replayData.gameMode.replace('_', ' ')} // ID ${replayData.matchId.take(12)}",
                         color = Color(0xFF8090A0),
                         fontSize = 10.sp,
                         fontFamily = FontFamily.Monospace
                     )
                 }
 
+                if (bestTurn != null) {
+                    Row(
+                        modifier = Modifier
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0x2BFFD700))
+                            .border(1.dp, Color(0xFFFFD700).copy(alpha = 0.75f), RoundedCornerShape(8.dp))
+                            .clickable {
+                                val peakMove = replayData.playerMoves.getOrNull(bestTurn.turnIndex) ?: return@clickable
+                                SfxManager.playSfx(SfxType.UI_CONFIRM)
+                                val prePeakGrid = reconstructGrid(replayData.playerMoves.take(bestTurn.turnIndex))
+                                CyberShareCardGenerator.generateAndSharePeakTurnCard(
+                                    context = context,
+                                    modeLabel = replayData.gameMode.replace('_', ' '),
+                                    prePeakGrid = prePeakGrid,
+                                    peakOffsets = peakMove.occupiedOffsets,
+                                    targetRow = peakMove.targetRow,
+                                    targetCol = peakMove.targetCol,
+                                    peakColorInt = peakMove.colorInt,
+                                    peakPoints = bestTurn.pointsScored,
+                                    linesCleared = bestTurn.linesCleared,
+                                    comboStreak = bestTurn.comboStreak,
+                                    finalScore = replayData.finalPlayerScore
+                                )
+                            }
+                            .padding(horizontal = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Share,
+                            contentDescription = "Share Peak Turn",
+                            tint = Color(0xFFFFD700),
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = "SHARE",
+                            color = Color(0xFFFFD700),
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Black,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+
                 IconButton(
-                    onClick = onClose,
+                    onClick = {
+                        SfxManager.playBackAction()
+                        onClose()
+                    },
                     modifier = Modifier
                         .size(36.dp)
                         .border(1.dp, Color(0xFF00E5FF).copy(alpha = 0.4f), RoundedCornerShape(8.dp))
@@ -120,34 +221,46 @@ fun ReplayTheaterScreen(
                 }
             }
 
-            // --- 2. LIVE DUEL TELEMETRY BAR ---
+            // --- 2. LIVE TELEMETRY BAR ---
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 8.dp),
+                    .padding(vertical = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "YOU: $currentPlayerScore",
+                        text = "YOU: ${String.format(Locale.US, "%,d", currentPlayerScore)}",
                         color = Color(0xFF00E5FF),
                         fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp,
+                        fontSize = 15.sp,
                         fontFamily = FontFamily.Monospace
                     )
-                    Text(
-                        text = "RIVAL: $currentRivalScore",
-                        color = Color(0xFFFF0055),
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp,
-                        fontFamily = FontFamily.Monospace
-                    )
+                    if (hasRivalDuel) {
+                        Text(
+                            text = "RIVAL: ${String.format(Locale.US, "%,d", currentRivalScore)}",
+                            color = Color(0xFFFF0055),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    } else if (bestTurn != null) {
+                        Text(
+                            text = "PEAK: +${String.format(Locale.US, "%,d", bestTurn.pointsScored)} (${bestTurn.linesCleared}L)",
+                            color = Color(0xFFFFD700),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
                 }
 
-                Spacer(modifier = Modifier.height(6.dp))
+                if (hasRivalDuel) {
+                    Spacer(modifier = Modifier.height(6.dp))
 
                 // Momentum Delta Rail
                 val delta = (currentPlayerScore - currentRivalScore).coerceIn(-3000L, 3000L)
@@ -181,35 +294,46 @@ fun ReplayTheaterScreen(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
 
-                val trueDelta = currentPlayerScore - currentRivalScore
-                Text(
-                    text = if (trueDelta >= 0) "[ +$trueDelta LEAD ]" else "[ $trueDelta DEFICIT ]",
-                    color = if (trueDelta >= 0) Color(0xFF00E5FF) else Color(0xFFFF0055),
-                    fontSize = 11.sp,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold
-                )
+                    val trueDelta = currentPlayerScore - currentRivalScore
+                    Text(
+                        text = if (trueDelta >= 0) "[ +$trueDelta LEAD ]" else "[ $trueDelta DEFICIT ]",
+                        color = if (trueDelta >= 0) Color(0xFF00E5FF) else Color(0xFFFF0055),
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
 
             // --- 3. REPLAY BOARD CANVAS (8x8 Grid) ---
             ReplayBoardGrid(gridState = gridState)
 
             // Last Event Action Pill
+            val pillBorderColors = if (isAtPeakTurn) {
+                listOf(Color(0xFFFFD700), Color(0xFFFF6D00))
+            } else {
+                listOf(Color(0xFF00E5FF), Color(0xFFEA80FC))
+            }
             Surface(
-                color = Color(0xFF0F1B2C),
+                color = if (isAtPeakTurn) Color(0xFF1F1604) else Color(0xFF0F1B2C),
                 shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, Brush.horizontalGradient(listOf(Color(0xFF00E5FF), Color(0xFFEA80FC)))),
+                border = BorderStroke(1.dp, Brush.horizontalGradient(pillBorderColors)),
                 modifier = Modifier.padding(vertical = 4.dp)
             ) {
+                val pillText = when {
+                    lastMove == null -> "MATCH INITIALIZED"
+                    isAtPeakTurn -> "★ PEAK SURGE MOVE #${playerActiveMoves.size} // ${lastMove.linesCleared}L (x${lastMove.comboStreak})"
+                    lastMove.linesCleared > 0 -> "MOVE #${playerActiveMoves.size} // ${lastMove.linesCleared} LINE CLEAR! (x${lastMove.comboStreak})"
+                    else -> "MOVE #${playerActiveMoves.size} // DROP"
+                }
                 Text(
-                    text = lastMove?.let {
-                        "MOVE #${playerActiveMoves.size} // ${if (it.linesCleared > 0) "${it.linesCleared} LINE CLEAR! (x${it.comboStreak})" else "DROP"}"
-                    } ?: "MATCH INITIALIZED",
-                    color = Color.White,
+                    text = pillText,
+                    color = if (isAtPeakTurn) Color(0xFFFFD700) else Color.White,
                     fontSize = 11.sp,
                     fontFamily = FontFamily.Monospace,
+                    fontWeight = if (isAtPeakTurn) FontWeight.Bold else FontWeight.Normal,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                 )
             }
@@ -231,14 +355,14 @@ fun ReplayTheaterScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = String.format(java.util.Locale.US, "%02d:%02d", currentSec / 60, currentSec % 60),
+                        text = String.format(Locale.US, "%02d:%02d", currentSec / 60, currentSec % 60),
                         color = Color(0xFF00E5FF),
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.sp
                     )
                     Text(
-                        text = String.format(java.util.Locale.US, "%02d:%02d", totalSec / 60, totalSec % 60),
+                        text = String.format(Locale.US, "%02d:%02d", totalSec / 60, totalSec % 60),
                         color = Color(0xFF8090A0),
                         fontFamily = FontFamily.Monospace,
                         fontSize = 12.sp
@@ -260,7 +384,7 @@ fun ReplayTheaterScreen(
                     )
                 )
 
-                // Control Buttons: Jump to Start, Play/Pause, Speed Toggle
+                // Control Buttons: Restart, Peak Jump (if available), Play/Pause, Speed Toggle
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceEvenly,
@@ -273,14 +397,35 @@ fun ReplayTheaterScreen(
                             isPlaying = true
                         }
                     ) {
-                        Text("RESTART", color = Color(0xFF8090A0), fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                        Text("RESTART", color = Color(0xFF8090A0), fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                    }
+
+                    if (bestTurn != null) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color(0xFF1F1604),
+                            border = BorderStroke(1.dp, Color(0xFFFFD700).copy(alpha = 0.7f)),
+                            modifier = Modifier.clickable {
+                                currentPlaybackTimeMs = peakLeadInMs
+                                isPlaying = true
+                            }
+                        ) {
+                            Text(
+                                text = "★ PEAK",
+                                color = Color(0xFFFFD700),
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
                     }
 
                     // Play / Pause FAB
                     IconButton(
                         onClick = { isPlaying = !isPlaying },
                         modifier = Modifier
-                            .size(52.dp)
+                            .size(48.dp)
                             .background(Color(0xFF00E5FF), CircleShape)
                     ) {
                         Icon(
@@ -306,10 +451,10 @@ fun ReplayTheaterScreen(
                         Text(
                             text = "${playbackSpeed.toInt()}x SPEED",
                             color = Color(0xFF00E5FF),
-                            fontSize = 12.sp,
+                            fontSize = 11.sp,
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                         )
                     }
                 }

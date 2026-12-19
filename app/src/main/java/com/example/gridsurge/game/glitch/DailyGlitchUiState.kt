@@ -33,5 +33,6 @@ data class DailyGlitchUiState(
     val userRank: Int?,
     val retryStarCost: Int = 100,
     val leaderboardPreview: List<DailyLeaderboardEntry>,
-    val userEntry: DailyLeaderboardEntry?
+    val userEntry: DailyLeaderboardEntry?,
+    val isLoadingLeaderboard: Boolean = false
 )

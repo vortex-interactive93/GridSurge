@@ -1,14 +1,16 @@
 package com.example.gridsurge.store.data
 
 import com.example.gridsurge.R
+import com.example.gridsurge.billing.BillingManager
 import com.example.gridsurge.store.model.PackTier
 import com.example.gridsurge.store.model.StoreProduct
 
 object StoreCatalog {
     val HERO_BUNDLE = StoreProduct(
         id = "bundle_neural_bypass",
+        playStoreSku = BillingManager.SKU_NEURAL_BYPASS_3500,
         title = "NEURAL BYPASS // STAR SURGE",
-        subtitle = "PERMANENT NO-ADS + 2,500 ★ INJECTION",
+        subtitle = "PERMANENT NO-ADS + 3,500 ★ INJECTION",
         starAmount = 2500L,
         bonusStarAmount = 1000L,
         priceFormatted = "$4.99",
@@ -24,9 +26,11 @@ object StoreCatalog {
     val STANDARD_GRID_PACKS = listOf(
         StoreProduct(
             id = "pack_stars_500",
+            playStoreSku = BillingManager.SKU_STARS_500,
             title = "DATA DROP",
             subtitle = "TACTICAL CAPACITOR",
             starAmount = 500L,
+            bonusStarAmount = 0L,
             priceFormatted = "$0.99",
             priceMicros = 990000L,
             tier = PackTier.ENTRY,
@@ -34,7 +38,8 @@ object StoreCatalog {
             opticalScale = 0.95f
         ),
         StoreProduct(
-            id = "pack_stars_1200",
+            id = "pack_stars_1350",
+            playStoreSku = BillingManager.SKU_STARS_1350,
             title = "RECHARGE",
             subtitle = "DUAL CELL ARRAY",
             starAmount = 1200L,
@@ -46,7 +51,8 @@ object StoreCatalog {
             opticalScale = 1.20f
         ),
         StoreProduct(
-            id = "pack_stars_6000",
+            id = "pack_stars_7200",
+            playStoreSku = BillingManager.SKU_STARS_7200,
             title = "CAPITAL SURGE",
             subtitle = "SUBCRITICAL CORE",
             starAmount = 6000L,
@@ -58,7 +64,8 @@ object StoreCatalog {
             opticalScale = 1.00f
         ),
         StoreProduct(
-            id = "pack_stars_15000",
+            id = "pack_stars_19500",
+            playStoreSku = BillingManager.SKU_STARS_19500,
             title = "QUANTUM CACHE",
             subtitle = "SUBSPACE HYPERCUBE",
             starAmount = 15000L,
@@ -72,7 +79,8 @@ object StoreCatalog {
     )
 
     val OVERLORD_APEX_PACK = StoreProduct(
-        id = "pack_stars_40000",
+        id = "pack_stars_55000",
+        playStoreSku = BillingManager.SKU_STARS_55000,
         title = "NEURAL OVERLORD",
         subtitle = "EVENT-HORIZON CAPITAL VAULT",
         starAmount = 40000L,
@@ -85,4 +93,6 @@ object StoreCatalog {
     )
 
     val STAR_PACKS = STANDARD_GRID_PACKS + OVERLORD_APEX_PACK
+    val ALL_PRODUCTS = listOf(HERO_BUNDLE) + STAR_PACKS
 }
+

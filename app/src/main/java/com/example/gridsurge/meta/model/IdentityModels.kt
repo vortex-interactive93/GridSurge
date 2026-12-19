@@ -12,6 +12,7 @@ sealed interface IdentityRegistrationState {
 }
 
 enum class ClaimTriggerReason {
+    FIRST_TIME_ONBOARDING,
     FIRST_HIGH_SCORE,
     LEADERBOARD_VIEW,
     GOOGLE_ACCOUNT_LINKED,

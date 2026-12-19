@@ -8,10 +8,12 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -28,6 +30,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import com.example.gridsurge.armory.model.ArmoryMatrixConfig
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -47,7 +51,10 @@ import com.example.gridsurge.audio.SfxType
 import com.example.gridsurge.audio.VoxAction
 import com.example.gridsurge.meta.PlayerProfileManager
 import com.example.gridsurge.ui.Screen
+import com.example.gridsurge.ui.components.LiveShaderSandboxPad
+import com.example.gridsurge.ui.components.ShaderSandboxCatalog
 import com.example.gridsurge.ui.components.StarVaultPill
+import com.example.gridsurge.ui.modifiers.agslCyberBackdrop
 import com.example.gridsurge.ui.modifiers.cyberBorderGlow
 import com.example.gridsurge.ui.theme.ChakraPetchFontFamily
 import com.example.gridsurge.ui.theme.OrbitronFontFamily
@@ -77,34 +84,42 @@ fun CyberArmoryScreen(
     val equippedVoxId by profileManager.equippedVoxPackId.collectAsState()
 
     var isAuditioningVox by remember { mutableStateOf(false) }
+    var voxAuditionJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+
+    LaunchedEffect(activeTab) {
+        if (activeTab != ArmoryTab.VOX_COMMS) {
+            voxAuditionJob?.cancel()
+            SfxManager.stopVoxAudition()
+            isAuditioningVox = false
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            voxAuditionJob?.cancel()
+            SfxManager.stopVoxAudition()
+        }
+    }
 
     val activeAccentColor = selectedItem.rarity.primaryColor
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF040711))
+            .agslCyberBackdrop(
+                primaryColor = activeAccentColor,
+                secondaryColor = Color(0xFF7C4DFF)
+            )
     ) {
-        // Perspective Ambient Horizon Lines
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            val step = h / 16f
-            for (i in 0..16) {
-                val y = i * step
-                drawLine(
-                    color = activeAccentColor.copy(alpha = 0.035f),
-                    start = Offset(0f, y),
-                    end = Offset(w, y),
-                    strokeWidth = 1f
-                )
-            }
-        }
+
+        val topCutoutInset = WindowInsets.displayCutout.asPaddingValues().calculateTopPadding()
+        val topStatusInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+        val topSafeDrawingInset = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
+        val safeTopInset = maxOf(topCutoutInset, topStatusInset, topSafeDrawingInset, 32.dp) + 8.dp
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
+                .padding(top = safeTopInset + 6.dp)
                 .navigationBarsPadding()
                 .padding(horizontal = 14.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.SpaceBetween
@@ -258,11 +273,21 @@ fun CyberArmoryScreen(
                     ) {
                         if (selectedItem is ArmoryItem.BlockSkinItem) {
                             val skinItem = selectedItem as ArmoryItem.BlockSkinItem
-                            TacticalMatrixSimulation(
-                                glowColor = skinItem.glowColor,
-                                skinRes = skinItem.skinRes,
-                                modifier = Modifier.fillMaxSize()
-                            )
+                            if (ShaderSandboxCatalog.hasAgslShader(skinItem.id)) {
+                                LiveShaderSandboxPad(
+                                    skinId = skinItem.id,
+                                    skinRes = skinItem.skinRes,
+                                    glowColor = skinItem.glowColor,
+                                    gridSize = 150.dp,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                TacticalMatrixSimulation(
+                                    glowColor = skinItem.glowColor,
+                                    skinRes = skinItem.skinRes,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
                         } else if (selectedItem is ArmoryItem.VoxAnnouncerItem) {
                             NeuralVoiceSpectrum(
                                 isAuditioning = isAuditioningVox,
@@ -310,10 +335,11 @@ fun CyberArmoryScreen(
                         Text(
                             text = selectedItem.name,
                             color = Color.White,
-                            fontSize = 16.sp,
+                            fontSize = if (selectedItem.name.length > 15) 13.5.sp else 16.sp,
                             fontFamily = OrbitronFontFamily,
                             fontWeight = FontWeight.Bold,
-                            maxLines = 1,
+                            maxLines = 2,
+                            lineHeight = 16.sp,
                             overflow = TextOverflow.Ellipsis
                         )
 
@@ -350,10 +376,12 @@ fun CyberArmoryScreen(
                                         RoundedCornerShape(6.dp)
                                     )
                                     .clickable {
-                                        coroutineScope.launch {
+                                        voxAuditionJob?.cancel()
+                                        SfxManager.stopVoxAudition()
+                                        voxAuditionJob = coroutineScope.launch {
                                             isAuditioningVox = true
                                             SfxManager.auditionVoxPack(selectedItem.id, VoxAction.OVERDRIVE)
-                                            delay(2400)
+                                            delay(2200)
                                             isAuditioningVox = false
                                         }
                                     }
@@ -393,7 +421,14 @@ fun CyberArmoryScreen(
                         ArmoryCatalog.VOX_COMMS
                     }
 
-                    items(currentItems, key = { it.id }) { item ->
+                    itemsIndexed(
+                        items = currentItems,
+                        key = { _, item -> item.id },
+                        span = { index, _ ->
+                            val isOddTrailingCard = (currentItems.size % 2 == 1) && (index == currentItems.lastIndex)
+                            GridItemSpan(if (isOddTrailingCard) maxLineSpan else 1)
+                        }
+                    ) { _, item ->
                         val isEquipped = if (item is ArmoryItem.BlockSkinItem) {
                             item.id == equippedSkinId
                         } else {
@@ -409,6 +444,11 @@ fun CyberArmoryScreen(
                             isEquipped = isEquipped,
                             isUnlocked = isUnlocked,
                             onClick = {
+                                if (activeTab == ArmoryTab.VOX_COMMS && item.id != selectedItem.id) {
+                                    voxAuditionJob?.cancel()
+                                    SfxManager.stopVoxAudition()
+                                    isAuditioningVox = false
+                                }
                                 SfxManager.playSfx(SfxType.CAROUSEL_SNAP)
                                 selectedItem = item
                             }
@@ -502,6 +542,10 @@ private fun TacticalMatrixSimulation(
     @DrawableRes skinRes: Int,
     modifier: Modifier = Modifier
 ) {
+    val density = LocalDensity.current.density
+    var rotX by remember { mutableFloatStateOf(0f) }
+    var rotY by remember { mutableFloatStateOf(0f) }
+
     val infiniteTransition = rememberInfiniteTransition(label = "matrixPulse")
 
     // Primary Piece Pulse (Active Hero Piece)
@@ -529,93 +573,122 @@ private fun TacticalMatrixSimulation(
     val skinPainter = painterResource(id = skinRes)
     val simulationCells = remember { ArmoryMatrixConfig.SIMULATION_CELLS }
 
-    Canvas(modifier = modifier.fillMaxSize().padding(10.dp)) {
-        val w = size.width
-        val cols = 4
-        val gap = 4.dp.toPx()
-        val cellSize = (w - (gap * (cols - 1))) / cols
-
-        // 1. Draw 4x4 Empty Grid Chassis
-        for (r in 0 until cols) {
-            for (c in 0 until cols) {
-                val x = c * (cellSize + gap)
-                val y = r * (cellSize + gap)
-
-                drawRoundRect(
-                    color = Color(0xFF0C1422),
-                    topLeft = Offset(x, y),
-                    size = Size(cellSize, cellSize),
-                    cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
-                    style = Stroke(width = 1.dp.toPx())
-                )
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .pointerInput(Unit) {
+                detectDragGestures(
+                    onDragEnd = {
+                        rotX = 0f
+                        rotY = 0f
+                    }
+                ) { change, dragAmount ->
+                    change.consume()
+                    rotY = (rotY + dragAmount.x * 0.35f).coerceIn(-28f, 28f)
+                    rotX = (rotX - dragAmount.y * 0.35f).coerceIn(-28f, 28f)
+                }
             }
-        }
+            .graphicsLayer {
+                rotationX = rotX
+                rotationY = rotY
+                cameraDistance = 12f * density
+            }
+            .padding(10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val cols = 4
+            val gap = 4.dp.toPx()
+            val cellSize = (w - (gap * (cols - 1))) / cols
 
-        // 2. Draw Active Polyomino Cells with Skin Artwork & Piece Boundaries
-        simulationCells.forEach { cell ->
-            val x = cell.col * (cellSize + gap)
-            val y = cell.row * (cellSize + gap)
-            val isHeroPiece = cell.pieceId == 1
-            val pulse = if (isHeroPiece) activePulse else settledPulse
-            val cellColor = if (isHeroPiece) glowColor else glowColor.copy(alpha = 0.75f)
+            // 1. Draw 4x4 Empty Grid Chassis
+            for (r in 0 until cols) {
+                for (c in 0 until cols) {
+                    val x = c * (cellSize + gap)
+                    val y = r * (cellSize + gap)
 
-            // Cell Obsidian Substrate
-            drawRoundRect(
-                color = Color(0xFF070D18),
-                topLeft = Offset(x, y),
-                size = Size(cellSize, cellSize),
-                cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx())
-            )
-
-            // Dynamic Radial Core Glow
-            drawRoundRect(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        cellColor.copy(alpha = 0.45f * pulse),
-                        Color.Transparent
-                    ),
-                    center = Offset(x + cellSize / 2f, y + cellSize / 2f),
-                    radius = cellSize * 0.75f
-                ),
-                topLeft = Offset(x, y),
-                size = Size(cellSize, cellSize),
-                cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx())
-            )
-
-            // STAMP THE ACTUAL SKIN TEXTURE INSIDE THE CELL
-            val texturePadding = cellSize * 0.08f
-            val textureSize = cellSize - (texturePadding * 2f)
-            translate(left = x + texturePadding, top = y + texturePadding) {
-                with(skinPainter) {
-                    draw(
-                        size = Size(textureSize, textureSize),
-                        alpha = if (isHeroPiece) 1.0f * pulse else 0.75f * pulse
+                    drawRoundRect(
+                        color = Color(0xFF0C1422),
+                        topLeft = Offset(x, y),
+                        size = Size(cellSize, cellSize),
+                        cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
+                        style = Stroke(width = 1.dp.toPx())
                     )
                 }
             }
 
-            // High-Refraction Inner Bevel Highlight (Top/Left Chamfer)
-            drawLine(
-                color = Color.White.copy(alpha = if (isHeroPiece) 0.40f * pulse else 0.15f),
-                start = Offset(x + 3.dp.toPx(), y + 3.dp.toPx()),
-                end = Offset(x + cellSize - 3.dp.toPx(), y + 3.dp.toPx()),
-                strokeWidth = 1.5.dp.toPx()
-            )
-            drawLine(
-                color = Color.White.copy(alpha = if (isHeroPiece) 0.40f * pulse else 0.15f),
-                start = Offset(x + 3.dp.toPx(), y + 3.dp.toPx()),
-                end = Offset(x + 3.dp.toPx(), y + cellSize - 3.dp.toPx()),
-                strokeWidth = 1.5.dp.toPx()
-            )
+            // 2. Draw Active Polyomino Cells with Skin Artwork & Piece Boundaries
+            simulationCells.forEach { cell ->
+                val x = cell.col * (cellSize + gap)
+                val y = cell.row * (cellSize + gap)
+                val isHeroPiece = cell.pieceId == 1
+                val pulse = if (isHeroPiece) activePulse else settledPulse
+                val cellColor = when (cell.pieceId) {
+                    1 -> glowColor
+                    2 -> Color(0xFFD500F9)
+                    3 -> Color(0xFF00FF66)
+                    else -> glowColor
+                }
 
-            // Outer Neon Border Frame
-            drawRoundRect(
-                color = cellColor.copy(alpha = if (isHeroPiece) 0.95f * pulse else 0.55f * pulse),
-                topLeft = Offset(x, y),
-                size = Size(cellSize, cellSize),
-                cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx()),
-                style = Stroke(width = if (isHeroPiece) 1.8.dp.toPx() else 1.2.dp.toPx())
-            )
+                // Cell Obsidian Substrate
+                drawRoundRect(
+                    color = Color(0xFF070D18),
+                    topLeft = Offset(x, y),
+                    size = Size(cellSize, cellSize),
+                    cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx())
+                )
+
+                // Dynamic Radial Core Glow
+                drawRoundRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            cellColor.copy(alpha = 0.45f * pulse),
+                            Color.Transparent
+                        ),
+                        center = Offset(x + cellSize / 2f, y + cellSize / 2f),
+                        radius = cellSize * 0.75f
+                    ),
+                    topLeft = Offset(x, y),
+                    size = Size(cellSize, cellSize),
+                    cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx())
+                )
+
+                // STAMP THE ACTUAL SKIN TEXTURE INSIDE THE CELL
+                val texturePadding = cellSize * 0.08f
+                val textureSize = cellSize - (texturePadding * 2f)
+                translate(left = x + texturePadding, top = y + texturePadding) {
+                    with(skinPainter) {
+                        draw(
+                            size = Size(textureSize, textureSize),
+                            alpha = if (isHeroPiece) 1.0f * pulse else 0.75f * pulse
+                        )
+                    }
+                }
+
+                // High-Refraction Inner Bevel Highlight (Top/Left Chamfer)
+                drawLine(
+                    color = Color.White.copy(alpha = if (isHeroPiece) 0.40f * pulse else 0.15f),
+                    start = Offset(x + 3.dp.toPx(), y + 3.dp.toPx()),
+                    end = Offset(x + cellSize - 3.dp.toPx(), y + 3.dp.toPx()),
+                    strokeWidth = 1.5.dp.toPx()
+                )
+                drawLine(
+                    color = Color.White.copy(alpha = if (isHeroPiece) 0.40f * pulse else 0.15f),
+                    start = Offset(x + 3.dp.toPx(), y + 3.dp.toPx()),
+                    end = Offset(x + 3.dp.toPx(), y + cellSize - 3.dp.toPx()),
+                    strokeWidth = 1.5.dp.toPx()
+                )
+
+                // Outer Neon Border Frame
+                drawRoundRect(
+                    color = cellColor.copy(alpha = if (isHeroPiece) 0.95f * pulse else 0.55f * pulse),
+                    topLeft = Offset(x, y),
+                    size = Size(cellSize, cellSize),
+                    cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx()),
+                    style = Stroke(width = if (isHeroPiece) 1.8.dp.toPx() else 1.2.dp.toPx())
+                )
+            }
         }
     }
 }

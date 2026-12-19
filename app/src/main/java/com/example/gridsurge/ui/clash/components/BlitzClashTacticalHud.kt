@@ -13,8 +13,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -29,8 +28,10 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
@@ -43,6 +44,8 @@ fun BlitzClashTacticalHud(
     rivalScore: Long,
     secondsRemaining: Int,
     boardOccupancy: Float = 0f,
+    rivalBoardOccupancy: Float = 0f,
+    rivalBoardMask: Long = 0L,
     rivalActionTickerText: String? = null,
     activeRivalEmote: ClashEmote? = null,
     modifier: Modifier = Modifier
@@ -85,53 +88,50 @@ fun BlitzClashTacticalHud(
         label = "sheenOffset"
     )
 
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .displayCutoutPadding() // Respects camera notches and cutouts
-            .padding(horizontal = 12.dp, vertical = 2.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        // --- TOP ROW: MINI OPERATOR CARDS ONLY (Leaves center completely clear for camera cutout) ---
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+    val topCutoutInset = WindowInsets.displayCutout.asPaddingValues().calculateTopPadding()
+    val topStatusInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val topSafeDrawingInset = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
+    val safeTopInset = maxOf(topCutoutInset, topStatusInset, topSafeDrawingInset, 8.dp)
+
+    Box(modifier = modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = safeTopInset)
+                .padding(horizontal = 12.dp, vertical = 2.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Local Player Card (Left)
-            OperatorMiniCard(
-                data = playerCard,
-                score = animPlayerScore,
-                sweepOffset = sweepOffset,
-                isLocalPlayer = true,
-                boardOccupancy = boardOccupancy,
-                modifier = Modifier.weight(1f)
-            )
-
-            // Center Camera Cutout Buffer (Guarantees at least 36dp clearance between cards)
-            Spacer(modifier = Modifier.width(36.dp))
-
-            // Rival Card Container (Right)
-            Box(modifier = Modifier.weight(1f)) {
+            // --- TOP ROW: MINI OPERATOR CARDS ONLY (Leaves center completely clear for camera cutout) ---
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // Local Player Card (Left)
                 OperatorMiniCard(
-                    data = rivalCard,
-                    score = animRivalScore,
+                    data = playerCard,
+                    score = animPlayerScore,
                     sweepOffset = sweepOffset,
-                    isLocalPlayer = false,
-                    hasActiveTicker = rivalActionTickerText != null,
-                    modifier = Modifier.fillMaxWidth()
+                    isLocalPlayer = true,
+                    boardOccupancy = boardOccupancy,
+                    modifier = Modifier.weight(1f)
                 )
 
-                if (activeRivalEmote != null) {
-                    FloatingRivalEmoteBadge(
-                        activeEmote = activeRivalEmote,
-                        modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .offset(x = (-8).dp, y = 38.dp)
+                // Center Camera Cutout Buffer (Guarantees at least 36dp clearance between cards)
+                Spacer(modifier = Modifier.width(36.dp))
+
+                // Rival Card Container (Right)
+                Box(modifier = Modifier.weight(1f)) {
+                    OperatorMiniCard(
+                        data = rivalCard,
+                        score = animRivalScore,
+                        sweepOffset = sweepOffset,
+                        isLocalPlayer = false,
+                        hasActiveTicker = rivalActionTickerText != null,
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
             }
-        }
 
         Spacer(modifier = Modifier.height(4.dp))
 
@@ -152,38 +152,55 @@ fun BlitzClashTacticalHud(
         }
 
         Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.padding(vertical = 2.dp)
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            // Chrono Clock
-            Surface(
-                shape = RoundedCornerShape(6.dp),
-                color = Color(0xD9080D1A),
-                border = BorderStroke(
-                    1.dp,
-                    if (secondsRemaining <= 10) crimsonTheme else Color(0x4D00E5FF)
-                )
+            Spacer(modifier = Modifier.width(34.dp))
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                // Chrono Clock
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = Color(0xD9080D1A),
+                    border = BorderStroke(
+                        1.dp,
+                        if (secondsRemaining <= 10) crimsonTheme else Color(0x4D00E5FF)
+                    )
+                ) {
+                    Text(
+                        text = "$mm:$ss",
+                        color = if (secondsRemaining <= 10) crimsonTheme else Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Black,
+                        fontFamily = FontFamily.Monospace,
+                        letterSpacing = 1.sp,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
+                }
+
+                // Lead/Deficit Readout
                 Text(
-                    text = "$mm:$ss",
-                    color = if (secondsRemaining <= 10) crimsonTheme else Color.White,
-                    fontSize = 12.sp,
+                    text = deltaText,
+                    color = deltaColor,
+                    fontSize = 10.sp,
                     fontWeight = FontWeight.Black,
                     fontFamily = FontFamily.Monospace,
                     letterSpacing = 1.sp,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
-            // Lead/Deficit Readout
-            Text(
-                text = deltaText,
-                color = deltaColor,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Black,
-                fontFamily = FontFamily.Monospace,
-                letterSpacing = 1.sp
+            MiniRivalBoardRadar(
+                boardMask = rivalBoardMask,
+                occupancy = rivalBoardOccupancy
             )
         }
 
@@ -256,6 +273,15 @@ fun BlitzClashTacticalHud(
             drawPath(path = path, color = Color.White, style = Fill)
         }
     }
+
+        FloatingRivalEmoteBadge(
+            activeEmote = activeRivalEmote,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .offset(x = (-12).dp, y = 84.dp)
+                .zIndex(10f)
+        )
+    }
 }
 
 @Composable
@@ -293,9 +319,9 @@ private fun OperatorMiniCard(
         shape = CutCornerShape(topStart = 8.dp, bottomEnd = 8.dp),
         color = cardBg,
         border = BorderStroke(1.2.dp, borderColor),
-        modifier = modifier.height(56.dp)
+        modifier = modifier.heightIn(min = 56.dp)
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(modifier = Modifier.fillMaxWidth()) {
             Canvas(modifier = Modifier.matchParentSize()) {
                 drawLine(
                     brush = Brush.linearGradient(
@@ -311,7 +337,8 @@ private fun OperatorMiniCard(
 
             Row(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
                     .padding(horizontal = 6.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -336,6 +363,7 @@ private fun OperatorMiniCard(
                         verticalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
@@ -345,7 +373,10 @@ private fun OperatorMiniCard(
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Black,
                                 fontFamily = FontFamily.Monospace,
-                                maxLines = 1
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
                             )
                             MiniLevelPill(data.level, themeColor)
                         }
@@ -358,9 +389,16 @@ private fun OperatorMiniCard(
                             Text(
                                 text = String.format(Locale.US, "%,d", score),
                                 color = themeColor,
-                                fontSize = 16.sp,
+                                fontSize = 14.sp,
                                 fontWeight = FontWeight.Black,
-                                fontFamily = FontFamily.Monospace
+                                fontFamily = FontFamily.Monospace,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(start = 4.dp),
+                                textAlign = androidx.compose.ui.text.style.TextAlign.End
                             )
                         }
                     }
@@ -371,8 +409,9 @@ private fun OperatorMiniCard(
                         horizontalAlignment = Alignment.End
                     ) {
                         Row(
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End)
                         ) {
                             MiniLevelPill(data.level, themeColor)
                             Text(
@@ -381,7 +420,10 @@ private fun OperatorMiniCard(
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Black,
                                 fontFamily = FontFamily.Monospace,
-                                maxLines = 1
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
                             )
                         }
                         Row(
@@ -392,9 +434,15 @@ private fun OperatorMiniCard(
                             Text(
                                 text = String.format(Locale.US, "%,d", score),
                                 color = themeColor,
-                                fontSize = 16.sp,
+                                fontSize = 14.sp,
                                 fontWeight = FontWeight.Black,
-                                fontFamily = FontFamily.Monospace
+                                fontFamily = FontFamily.Monospace,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 4.dp)
                             )
                             MiniBadgeRow(data.equippedBadges)
                         }
@@ -425,16 +473,20 @@ private fun MiniLevelPill(level: Int, themeColor: Color) {
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .size(18.dp)
+            .widthIn(min = 18.dp)
+            .heightIn(min = 18.dp)
             .clip(CircleShape)
             .background(Color(0xFF080D1A))
             .border(1.dp, themeColor, CircleShape)
+            .padding(horizontal = 4.dp, vertical = 1.dp)
     ) {
         Text(
             text = "$level",
             fontSize = 9.sp,
             fontWeight = FontWeight.Black,
-            color = Color.White
+            color = Color.White,
+            maxLines = 1,
+            softWrap = false
         )
     }
 }
@@ -476,5 +528,87 @@ private fun MiniHudFeatBadge(
             badge = badge,
             modifier = Modifier.size(9.dp)
         )
+    }
+}
+
+@Composable
+private fun MiniRivalBoardRadar(
+    boardMask: Long,
+    occupancy: Float,
+    modifier: Modifier = Modifier
+) {
+    val isHighDensity = occupancy > 0.75f
+    val infiniteTransition = rememberInfiniteTransition(label = "rivalRadarAlert")
+    val alertPulse by if (isHighDensity) {
+        infiniteTransition.animateFloat(
+            initialValue = 0.45f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(360, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "radarPulse"
+        )
+    } else {
+        remember { mutableFloatStateOf(0.85f) }
+    }
+
+    val borderColor = if (isHighDensity) Color(0xFFFF1744).copy(alpha = alertPulse) else Color(0xFF475569)
+    val cellFillColor = if (isHighDensity) Color(0xFFFF1744) else Color(0xFFFF0055)
+    val pct = (occupancy * 100f).toInt().coerceIn(0, 100)
+    val estimatedCells = ((occupancy.coerceIn(0f, 1f)) * 64f).toInt()
+
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(Color(0xE60A0E17))
+            .border(1.dp, borderColor, RoundedCornerShape(6.dp))
+            .padding(horizontal = 4.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Canvas(modifier = Modifier.size(28.dp)) {
+            val spacing = 1.dp.toPx()
+            val cellSize = ((size.width - spacing * 7f) / 8f).coerceAtLeast(1f)
+            for (r in 0 until 8) {
+                for (c in 0 until 8) {
+                    val idx = r * 8 + c
+                    val occupied = if (boardMask != 0L) {
+                        ((boardMask ushr idx) and 1L) != 0L
+                    } else {
+                        val bottomUpIdx = (7 - r) * 8 + c
+                        bottomUpIdx < estimatedCells
+                    }
+                    val x = c * (cellSize + spacing)
+                    val y = r * (cellSize + spacing)
+                    drawRect(
+                        color = if (occupied) cellFillColor else Color(0xFF152238),
+                        topLeft = Offset(x, y),
+                        size = androidx.compose.ui.geometry.Size(cellSize, cellSize)
+                    )
+                }
+            }
+        }
+
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = if (isHighDensity) "ALERT" else "RDR",
+                color = if (isHighDensity) Color(0xFFFF1744) else Color(0xFF64748B),
+                fontSize = 6.5.sp,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Black,
+                maxLines = 1,
+                softWrap = false
+            )
+            Text(
+                text = "$pct%",
+                color = if (isHighDensity) Color.White else Color(0xFFFF6E91),
+                fontSize = 7.5.sp,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
     }
 }

@@ -52,20 +52,26 @@ class AdventureModeController(
         }
 
         // 2. Process clears
-        adventureBoard.processLineClears(result.clearedRows, result.clearedCols, elapsedSeconds, updatedScore)
+        adventureBoard.processLineClears(result.clearedRows, result.clearedCols, elapsedSeconds, updatedScore, engine.comboManager.currentStreak)
         adventureBoard.onComboCommitted(engine.comboManager.currentStreak, elapsedSeconds)
 
         // 3. Neural Augments (Simplified call for now, can be extracted further)
         // ...
 
-        // 4. Sync back to engine
+        // 4. Sync back to engine (including cleared blocks/cores/slag)
         for (r in 0 until 8) {
             for (c in 0 until 8) {
                 val cell = adventureBoard.grid[r][c]
                 if (cell.isCore) {
                     engine.setGridValue(c, r, cell.toCellTypeValue())
-                } else if (engine.getGridValue(c, r) < 0) { // If engine thinks it's a core but board doesn't
+                } else if (cell.isFilled) {
+                    if (engine.getGridValue(c, r) <= 0) {
+                        engine.setGridValue(c, r, com.example.gridsurge.core.CellType.STANDARD_BLOCK.id)
+                        engine.setCellColor(c, r, cell.blockColor)
+                    }
+                } else if (engine.getGridValue(c, r) != 0) {
                     engine.setGridValue(c, r, 0)
+                    engine.setCellColor(c, r, 0)
                 }
             }
         }

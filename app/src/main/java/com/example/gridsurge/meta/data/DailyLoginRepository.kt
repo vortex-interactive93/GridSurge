@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 val Context.dailyLoginDataStore: DataStore<Preferences> by preferencesDataStore(name = "daily_login_prefs")
 
@@ -23,6 +24,8 @@ class DailyLoginRepository(
     private val context: Context,
     private val profileManager: PlayerProfileManager
 ) {
+    private val isClaimingAtomic = AtomicBoolean(false)
+
     private object PreferencesKeys {
         val LAST_LOGIN_EPOCH_DAY = longPreferencesKey("last_login_epoch_day")
         val CONSECUTIVE_STREAK = intPreferencesKey("consecutive_streak")
@@ -53,16 +56,28 @@ class DailyLoginRepository(
         }
     }
 
-    suspend fun claimReward(rewardStars: Int) {
-        val today = LocalDate.now().toEpochDay()
-        val currentState = loginStateFlow.first()
-        
-        if (currentState.canClaimToday) {
-            context.dailyLoginDataStore.edit { prefs ->
-                prefs[PreferencesKeys.LAST_LOGIN_EPOCH_DAY] = today
-                prefs[PreferencesKeys.CONSECUTIVE_STREAK] = currentState.currentStreak
-            }
-            profileManager.addStarCurrency(rewardStars)
+    suspend fun claimReward(rewardStars: Int): Boolean {
+        if (!isClaimingAtomic.compareAndSet(false, true)) {
+            return false // Already claiming! Block rapid multi-taps
         }
+
+        try {
+            val today = LocalDate.now().toEpochDay()
+            val currentState = loginStateFlow.first()
+
+            if (currentState.canClaimToday) {
+                context.dailyLoginDataStore.edit { prefs ->
+                    prefs[PreferencesKeys.LAST_LOGIN_EPOCH_DAY] = today
+                    prefs[PreferencesKeys.CONSECUTIVE_STREAK] = currentState.currentStreak
+                }
+                profileManager.addStarCurrency(rewardStars)
+                return true
+            }
+        } catch (_: Exception) {
+            return false
+        } finally {
+            isClaimingAtomic.set(false)
+        }
+        return false
     }
 }

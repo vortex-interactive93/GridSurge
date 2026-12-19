@@ -7,10 +7,6 @@ import android.view.animation.DecelerateInterpolator
 
 class WarpShockwaveEmitter(private val density: Float) {
 
-    private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-    }
-
     private val sparkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
     }
@@ -71,21 +67,7 @@ class WarpShockwaveEmitter(private val density: Float) {
         val t = interpolator.getInterpolation(rawProgress)
         val alpha = (255 * (1f - t)).toInt()
 
-        // 1. Shockwave Rings
-        ringPaint.strokeWidth = (4f * (1f - t) + 1f) * density
-        
-        // Cyan Ring
-        ringPaint.color = Color.parseColor("#00E5FF")
-        ringPaint.alpha = alpha
-        canvas.drawCircle(centerX, centerY, maxRadius * t, ringPaint)
-
-        // Magenta Ring (slight delay or different scale)
-        val t2 = interpolator.getInterpolation((rawProgress * 0.9f).coerceIn(0f, 1f))
-        ringPaint.color = Color.parseColor("#FF007F")
-        ringPaint.alpha = (alpha * 0.8f).toInt()
-        canvas.drawCircle(centerX, centerY, maxRadius * t2 * 0.8f, ringPaint)
-
-        // 2. Radial Sparks
+        // Radial Sparks
         for (spark in sparks) {
             spark.x += spark.vx
             spark.y += spark.vy

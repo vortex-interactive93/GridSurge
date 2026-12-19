@@ -137,7 +137,7 @@ object PolyominoCatalog {
     // --- 5. SPECIAL TILES ---
     val SPECIAL_WARP = ShapeBlueprint("special_warp", "Quantum Warp", listOf(PolyOffset(0, 0)), COLOR_PURPLE, SpecialBlockType.QUANTUM_WARP_VORTEX)
     val SPECIAL_CATALYST = ShapeBlueprint("special_catalyst", "Catalyst Crosshair", listOf(PolyOffset(0, 0)), COLOR_YELLOW, SpecialBlockType.CATALYST_CROSSHAIR)
-    val SPECIAL_NOVA_CORE = ShapeBlueprint("special_nova_core", "Supercharged Nova Core", listOf(PolyOffset(0, 0)), COLOR_CYAN, SpecialBlockType.NOVA_CORE_EXPLOSION)
+    val SPECIAL_NOVA_CORE = ShapeBlueprint("special_nova_core", "Abyssal Nova", listOf(PolyOffset(0, 0)), 0xFFFF0055.toInt(), SpecialBlockType.NOVA_CORE_EXPLOSION)
     val SPECIAL_CIRCUIT = listOf(
         ShapeBlueprint("special_circuit", "Circuit Conduit", listOf(PolyOffset(0, 0)), COLOR_CYAN, SpecialBlockType.CIRCUIT_CONDUIT)
     )

@@ -41,12 +41,14 @@ fun StarVaultPill(
             modifier = Modifier.size(18.dp)
         )
         Text(
-            text = "$stars",
+            text = String.format(java.util.Locale.US, "%,d", stars),
             color = Color.White,
             fontSize = 13.sp,
             fontWeight = FontWeight.Black,
             fontFamily = ChakraPetchFontFamily,
-            letterSpacing = 0.5.sp
+            letterSpacing = 0.5.sp,
+            maxLines = 1,
+            softWrap = false
         )
     }
 }

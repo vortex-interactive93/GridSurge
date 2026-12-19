@@ -13,14 +13,44 @@ data class BlitzMoveResult(
 
 class TimeBlitzEngine(val initialTimeSec: Float = 90.0f) {
 
-    var state = TimeBlitzState(secondsRemaining = initialTimeSec, initialTimeSec = initialTimeSec)
+    private var _score: Long = 0L
+    var secondsRemaining: Float = initialTimeSec
         private set
+    var feverMeter: Float = 0.0f
+        private set
+    var isFeverActive: Boolean = false
+        private set
+    private var currentMultiplier: Int = 1
+    private var linesClearedTotal: Int = 0
+    private var piecesPlacedTotal: Int = 0
+    private var maxComboStreak: Int = 0
+    private var totalTimeRefundedSec: Int = 0
+    private var feverUptimeSeconds: Float = 0.0f
+    private var phase: BlitzPhase = BlitzPhase.ACTIVE_RUN
+    private var engineState: BlitzEngineState = BlitzEngineState.ACTIVE_RUN
+    private var lastScoreDelta: Long = 0L
+    private var hasTriggeredCriticalChrono: Boolean = false
 
-    val secondsRemaining: Float get() = state.secondsRemaining
-    val feverMeter: Float get() = state.feverMeter
-    val isFeverActive: Boolean get() = state.isFeverActive
-    val blitzScore: Long get() = state.score
-    val isTimeExpired: Boolean get() = state.phase == BlitzPhase.SESSION_COMPLETE || state.engineState == BlitzEngineState.TIME_EXPIRED
+    val state: TimeBlitzState
+        get() = TimeBlitzState(
+            score = _score,
+            secondsRemaining = secondsRemaining,
+            initialTimeSec = initialTimeSec,
+            feverMeter = feverMeter,
+            isFeverActive = isFeverActive,
+            currentMultiplier = currentMultiplier,
+            linesClearedTotal = linesClearedTotal,
+            piecesPlacedTotal = piecesPlacedTotal,
+            maxComboStreak = maxComboStreak,
+            totalTimeRefundedSec = totalTimeRefundedSec,
+            feverUptimeSeconds = feverUptimeSeconds,
+            phase = phase,
+            engineState = engineState
+        )
+
+    val blitzScore: Long get() = _score
+    val lastMoveScoreDelta: Long get() = lastScoreDelta
+    val isTimeExpired: Boolean get() = phase == BlitzPhase.SESSION_COMPLETE || engineState == BlitzEngineState.TIME_EXPIRED
 
     var onFeverActivated: (() -> Unit)? = null
     var onFeverDeactivated: (() -> Unit)? = null
@@ -32,16 +62,29 @@ class TimeBlitzEngine(val initialTimeSec: Float = 90.0f) {
     private val feverDrainRatePerSec = 0.125f // Base: 1.0 / 8.0s duration
 
     fun startBlitz() {
-        state = TimeBlitzState(secondsRemaining = initialTimeSec, initialTimeSec = initialTimeSec)
+        _score = 0L
+        secondsRemaining = initialTimeSec
+        feverMeter = 0.0f
+        isFeverActive = false
+        currentMultiplier = 1
+        linesClearedTotal = 0
+        piecesPlacedTotal = 0
+        maxComboStreak = 0
+        totalTimeRefundedSec = 0
+        feverUptimeSeconds = 0.0f
+        phase = BlitzPhase.ACTIVE_RUN
+        engineState = BlitzEngineState.ACTIVE_RUN
+        lastScoreDelta = 0L
+        hasTriggeredCriticalChrono = false
     }
 
     fun update(dt: Float) {
-        if (state.engineState == BlitzEngineState.TIME_EXPIRED || state.engineState == BlitzEngineState.IDLE) return
+        if (engineState == BlitzEngineState.TIME_EXPIRED || engineState == BlitzEngineState.IDLE) return
 
-        var newTime = state.secondsRemaining - dt
-        var newFever = state.feverMeter
-        var isFever = state.isFeverActive
-        var uptimeAcc = state.feverUptimeSeconds
+        val newTime = secondsRemaining - dt
+        var newFever = feverMeter
+        var isFever = isFeverActive
+        var uptimeAcc = feverUptimeSeconds
 
         // 1. Accumulate Fever Uptime and Drain Gauge
         if (isFever) {
@@ -60,7 +103,10 @@ class TimeBlitzEngine(val initialTimeSec: Float = 90.0f) {
             newTime <= 0f -> BlitzPhase.SESSION_COMPLETE
             isFever -> BlitzPhase.FEVER_OVERDRIVE
             newTime <= 15.0f -> {
-                if (state.phase != BlitzPhase.CRITICAL_CHRONO) onCriticalChronoEntered?.invoke()
+                if (!hasTriggeredCriticalChrono) {
+                    hasTriggeredCriticalChrono = true
+                    onCriticalChronoEntered?.invoke()
+                }
                 BlitzPhase.CRITICAL_CHRONO
             }
             else -> BlitzPhase.ACTIVE_RUN
@@ -74,41 +120,40 @@ class TimeBlitzEngine(val initialTimeSec: Float = 90.0f) {
         }
 
         if (newTime <= 0f) {
-            newTime = 0f
-            state = state.copy(
-                secondsRemaining = 0f,
-                feverMeter = 0f,
-                isFeverActive = false,
-                feverUptimeSeconds = uptimeAcc,
-                phase = BlitzPhase.SESSION_COMPLETE,
-                engineState = BlitzEngineState.TIME_EXPIRED
-            )
+            secondsRemaining = 0f
+            feverMeter = 0f
+            isFeverActive = false
+            feverUptimeSeconds = uptimeAcc
+            currentMultiplier = 1
+            phase = BlitzPhase.SESSION_COMPLETE
+            engineState = BlitzEngineState.TIME_EXPIRED
             onTimeExpired?.invoke()
             return
         }
 
-        state = state.copy(
-            secondsRemaining = newTime,
-            feverMeter = newFever,
-            isFeverActive = isFever,
-            feverUptimeSeconds = uptimeAcc,
-            currentMultiplier = if (isFever) 3 else 1,
-            phase = newPhase,
-            engineState = newEngineState
-        )
+        secondsRemaining = newTime
+        feverMeter = newFever
+        isFeverActive = isFever
+        feverUptimeSeconds = uptimeAcc
+        currentMultiplier = if (isFever) 3 else 1
+        phase = newPhase
+        engineState = newEngineState
     }
 
     fun updateFrame(dtSec: Float): BlitzPhase {
         update(dtSec)
-        return state.phase
+        return phase
     }
 
     /**
      * Line-Clear Evaluator:
      * Handles both initial Fever charge AND active Fever extensions (Overdrive Siphon Rule).
      */
-    fun onLinesCleared(lines: Int, currentStreak: Int): Int {
-        if (lines <= 0) return 0
+    fun onLinesCleared(lines: Int, currentStreak: Int, pulseBonusPoints: Int = 0): Int {
+        if (lines <= 0) {
+            lastScoreDelta = 0L
+            return 0
+        }
 
         // 1. Chrono Refund for the Match Timer
         var matchSecondsRefund = when (lines) {
@@ -118,12 +163,12 @@ class TimeBlitzEngine(val initialTimeSec: Float = 90.0f) {
         }
         if (currentStreak >= 4) matchSecondsRefund += 1
 
-        val updatedMatchTime = (state.secondsRemaining + matchSecondsRefund).coerceAtMost(99.0f)
-        var updatedFever = state.feverMeter
+        val updatedMatchTime = (secondsRemaining + matchSecondsRefund).coerceAtMost(99.0f)
+        var updatedFever = feverMeter
         var feverActivatedThisTurn = false
 
         // 2. Resolve Fever Meter & Overdrive Extension
-        if (state.isFeverActive) {
+        if (isFeverActive) {
             // === FEVER EXTENSION LOGIC (OVERDRIVE SIPHON FORMULA) ===
             // 1 line = +25% (+2.0s), 2 lines = +50% (+4.0s), 3+ lines = +75% (+6.0s)
             val extensionCharge = when (lines) {
@@ -135,7 +180,7 @@ class TimeBlitzEngine(val initialTimeSec: Float = 90.0f) {
             updatedFever = (updatedFever + extensionCharge).coerceAtMost(1.0f)
             val addedSeconds = extensionCharge / feverDrainRatePerSec
 
-            val tag = if (lines >= 2) "+${addedSeconds.toInt()}s OVERDRIVE SURGE!" else "+${addedSeconds.toInt()}s FEVER EXTEND"
+            val tag = if (lines >= 2) "+${addedSeconds.toInt()}s OVERDRIVE!" else "+${addedSeconds.toInt()}s FEVER EXTEND"
             onFeverExtended?.invoke(
                 FeverExtensionResult(
                     secondsAdded = addedSeconds,
@@ -162,24 +207,28 @@ class TimeBlitzEngine(val initialTimeSec: Float = 90.0f) {
             4 -> 1500L
             else -> (lines * 400L)
         }
-        val multiplier = if (state.isFeverActive || feverActivatedThisTurn) 3.0f else 1.0f
+        val multiplier = if (isFeverActive || feverActivatedThisTurn) 3.0f else 1.0f
         val comboMultiplier = 1.0f + (currentStreak * 0.25f)
-        val scoreDelta = (basePoints * multiplier * comboMultiplier).toLong()
+        val scoreDelta = (basePoints * multiplier * comboMultiplier).toLong() + pulseBonusPoints.toLong()
+        lastScoreDelta = scoreDelta
 
         if (matchSecondsRefund > 0) {
             onChronoRefundAwarded?.invoke(matchSecondsRefund)
         }
 
-        state = state.copy(
-            score = state.score + scoreDelta,
-            secondsRemaining = updatedMatchTime,
-            feverMeter = updatedFever,
-            isFeverActive = state.isFeverActive || feverActivatedThisTurn,
-            linesClearedTotal = state.linesClearedTotal + lines,
-            maxComboStreak = maxOf(state.maxComboStreak, currentStreak),
-            totalTimeRefundedSec = state.totalTimeRefundedSec + matchSecondsRefund,
-            currentMultiplier = if (state.isFeverActive || feverActivatedThisTurn) 3 else 1
-        )
+        _score += scoreDelta
+        secondsRemaining = updatedMatchTime
+        feverMeter = updatedFever
+        isFeverActive = isFeverActive || feverActivatedThisTurn
+        linesClearedTotal += lines
+        maxComboStreak = maxOf(maxComboStreak, currentStreak)
+        totalTimeRefundedSec += matchSecondsRefund
+        currentMultiplier = if (isFeverActive) 3 else 1
+
+        if (updatedMatchTime > 0f && isTimeExpired) {
+            phase = if (isFeverActive) BlitzPhase.FEVER_OVERDRIVE else BlitzPhase.CRITICAL_CHRONO
+            engineState = if (isFeverActive) BlitzEngineState.FEVER_ACTIVE else BlitzEngineState.CRITICAL_CHRONO
+        }
 
         if (feverActivatedThisTurn) {
             onFeverActivated?.invoke()
@@ -189,13 +238,15 @@ class TimeBlitzEngine(val initialTimeSec: Float = 90.0f) {
     }
 
     fun onMoveResolved(linesCleared: Int, comboStreak: Int): BlitzMoveResult {
+        if (linesCleared <= 0) {
+            lastScoreDelta = 0L
+        }
         val secondsRefund = onLinesCleared(linesCleared, comboStreak)
-        val isFever = state.isFeverActive
-        return BlitzMoveResult(state.score, isFever, secondsRefund.toFloat())
+        return BlitzMoveResult(_score, isFeverActive, secondsRefund.toFloat())
     }
 
     fun onPieceCommitted() {
-        state = state.copy(piecesPlacedTotal = state.piecesPlacedTotal + 1)
+        piecesPlacedTotal += 1
     }
 
     fun reset() {

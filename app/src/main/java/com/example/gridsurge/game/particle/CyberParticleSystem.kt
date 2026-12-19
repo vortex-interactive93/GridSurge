@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import kotlin.math.cos
+import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.random.Random
 
@@ -18,27 +19,28 @@ class CyberParticle {
     var initialSizePx: Float = 0f
     var alpha: Float = 1f
     var color: Int = Color.CYAN
-    var ageMs: Long = 0L
-    var maxLifeMs: Long = 500L
+    var ageSec: Float = 0f
+    var maxLifeSec: Float = 0.5f
     var isSpark: Boolean = false
 
     fun update(dtSec: Float) {
         if (!isActive) return
 
-        ageMs += (dtSec * 1000f).toLong()
-        val progress = ageMs.toFloat() / maxLifeMs.toFloat()
+        ageSec += dtSec
+        val progress = ageSec / maxLifeSec.coerceAtLeast(0.001f)
 
         if (progress >= 1f) {
             isActive = false
             return
         }
 
-        // Physics: Velocity Integration + Aerodynamic Drag + Gentle Gravity
+        // Physics: Velocity Integration + Frame-Rate-Independent Aerodynamic Drag + Gentle Gravity
         x += vx * dtSec
         y += vy * dtSec
 
-        vx *= 0.94f // Air resistance
-        vy = (vy * 0.94f) + (220f * dtSec) // Gravity downward drift
+        val dragFactor = 0.94f.pow((dtSec * 60f).coerceIn(0f, 4f))
+        vx *= dragFactor
+        vy = (vy * dragFactor) + (220f * dtSec)
 
         // Visual Decay Curves
         alpha = (1f - progress).coerceIn(0f, 1f)
@@ -74,8 +76,8 @@ class CyberParticleSystem(private val density: Float, maxParticles: Int = 200) {
             if (p.isActive) continue
 
             p.isActive = true
-            p.ageMs = 0L
-            p.maxLifeMs = Random.nextLong(350L, 550L)
+            p.ageSec = 0f
+            p.maxLifeSec = Random.nextLong(350L, 550L) / 1000f
             p.color = color
 
             // Distribute origin across the cleared cell/line rect

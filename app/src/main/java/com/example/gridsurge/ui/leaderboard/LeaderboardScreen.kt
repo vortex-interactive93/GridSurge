@@ -45,8 +45,18 @@ fun LeaderboardScreen(
         LeaderboardEntry(8, "BinaryBeast", 510000)
     )
 
+    val topCutoutInset = WindowInsets.displayCutout.asPaddingValues().calculateTopPadding()
+    val topStatusInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val topSafeDrawingInset = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
+    val safeTopInset = maxOf(topCutoutInset, topStatusInset, topSafeDrawingInset, 28.dp)
+
     Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0A0C14))) {
-        Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = safeTopInset + 6.dp)
+                .navigationBarsPadding()
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically

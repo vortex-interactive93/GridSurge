@@ -27,6 +27,7 @@ import com.example.gridsurge.audio.SfxType
 import com.example.gridsurge.game.clash.model.ClashMmrSettlement
 import com.example.gridsurge.ui.CyberActionButton
 import com.example.gridsurge.ui.CyberChamferShape
+import com.example.gridsurge.ui.modifiers.agslHoloSurface
 import com.example.gridsurge.ui.modifiers.cyberBorderGlow
 import com.example.gridsurge.ui.theme.ChakraPetchFontFamily
 import com.example.gridsurge.ui.theme.OrbitronFontFamily
@@ -68,9 +69,14 @@ fun ClashResultDialog(
             Box(
                 modifier = Modifier
                     .fillMaxWidth(0.94f)
-                    .cyberBorderGlow(listOf(themeColor, themeColor.copy(alpha = 0.35f)), 16.dp)
+                    .cyberBorderGlow(
+                        colors = listOf(themeColor, themeColor.copy(alpha = 0.35f)),
+                        strokeWidth = 2.dp,
+                        cornerRadius = 16.dp
+                    )
                     .clip(CyberChamferShape)
                     .background(Color(0xFF070D18))
+                    .agslHoloSurface(themeColor)
                     .border(1.5.dp, themeColor, CyberChamferShape)
                     .padding(20.dp)
             ) {

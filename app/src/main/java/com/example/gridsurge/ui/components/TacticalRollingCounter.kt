@@ -27,15 +27,20 @@ fun TacticalRollingCounter(
     durationMs: Int = 1100,
     fontFamily: FontFamily = OrbitronFontFamily
 ) {
-    val countAnim = remember { Animatable(0f) }
+    var isInitialRender by remember { mutableStateOf(true) }
+    val countAnim = remember { Animatable(targetValue.toFloat()) }
     var lastTickBoundary by remember { mutableLongStateOf(0L) }
 
     LaunchedEffect(targetValue) {
-        countAnim.snapTo(0f)
-        countAnim.animateTo(
-            targetValue = targetValue.toFloat(),
-            animationSpec = tween(durationMillis = durationMs, easing = FastOutSlowInEasing)
-        )
+        if (isInitialRender) {
+            isInitialRender = false
+            countAnim.snapTo(targetValue.toFloat())
+        } else {
+            countAnim.animateTo(
+                targetValue = targetValue.toFloat(),
+                animationSpec = tween(durationMillis = durationMs, easing = FastOutSlowInEasing)
+            )
+        }
     }
 
     val currentValue = countAnim.value.roundToLong()

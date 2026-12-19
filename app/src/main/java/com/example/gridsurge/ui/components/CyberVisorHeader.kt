@@ -28,6 +28,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.gridsurge.audio.HapticType
@@ -37,6 +38,7 @@ import com.example.gridsurge.features.adventure.model.NeuralAugment
 import com.example.gridsurge.features.adventure.model.ObjectiveType
 import com.example.gridsurge.features.adventure.model.RelicCyberWareState
 import com.example.gridsurge.features.adventure.ui.components.ActiveRelicButton
+import com.example.gridsurge.game.glitch.model.DailyGlitchMutator
 import com.example.gridsurge.game.glitch.model.DailySeedMetadata
 import com.example.gridsurge.game.glitch.model.GlitchVisorTelemetry
 import com.example.gridsurge.game.glitch.model.GlitchVisorUiState
@@ -79,6 +81,7 @@ fun AdaptiveCyberVisorHeader(
     targetScore3Star: Long = 0L,
     timeLimit3Star: Int = 0,
     purityIntegrity: Float = 1.0f,
+    topDailyScore: Long? = null,
     relicState: RelicCyberWareState? = null,
     onRelicActivate: () -> Unit = {},
     onRelicDragStart: (Float, Float) -> Unit = { _, _ -> },
@@ -102,7 +105,9 @@ fun AdaptiveCyberVisorHeader(
                 targetPurgeQuota = totalCatalysts,
                 systemPurity = purityIntegrity,
                 seedDateKey = seedMeta.dateKey,
-                activeWave = (catalystsPurged / 5) + 1
+                activeWave = ((catalystsPurged / 5) + 1).coerceAtMost(5),
+                activeMutator = DailyGlitchMutator.forSeed(seedMeta.seedNumeric),
+                topDailyScore = topDailyScore
             ),
             onPauseClick = onPauseClick,
             modifier = modifier
@@ -114,9 +119,9 @@ fun AdaptiveCyberVisorHeader(
     val isCriticalTime = (gameMode == VisorGameMode.TIME_BLITZ && timeRemainingSec in 0.1f..15.0f) ||
                          (gameMode == VisorGameMode.ADVENTURE && movesRemaining in 1..3)
 
-    // 2. Audio & Haptics Loop for Crisis State
-    LaunchedEffect(isCriticalTime) {
-        if (isCriticalTime) {
+    // 2. Audio & Haptics Loop for Crisis State (silenced when paused / game over)
+    LaunchedEffect(isCriticalTime, isEnabled) {
+        if (isCriticalTime && isEnabled) {
             while (true) {
                 SfxManager.playSfx(SfxType.SNAP_TICK, overridePitch = 0.55f)
                 SfxManager.triggerHaptic(HapticType.DOUBLE_CRACK)
@@ -163,17 +168,23 @@ fun AdaptiveCyberVisorHeader(
     val timerMm = (elapsedSeconds / 60).toString().padStart(2, '0')
     val timerSs = (elapsedSeconds % 60).toString().padStart(2, '0')
 
+    val topCutoutInset = WindowInsets.displayCutout.asPaddingValues().calculateTopPadding()
+    val topStatusInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val topSafeDrawingInset = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
+    val safeTopInset = maxOf(topCutoutInset, topStatusInset, topSafeDrawingInset, 28.dp)
+
     // 5. Container & Chamfer Plate
     Box(
         modifier = modifier
             .fillMaxWidth()
+            .padding(top = safeTopInset + 4.dp)
             .padding(horizontal = 14.dp, vertical = 6.dp)
-            .height(68.dp)
+            .heightIn(min = 68.dp)
     ) {
         // Base Obsidian Glass
         Box(
             modifier = Modifier
-                .fillMaxSize()
+                .matchParentSize()
                 .background(
                     brush = Brush.verticalGradient(
                         listOf(Color(0xF00A1424), Color(0xDD040812))
@@ -188,7 +199,7 @@ fun AdaptiveCyberVisorHeader(
         )
 
         // Metallic Brackets Canvas
-        Canvas(modifier = Modifier.fillMaxSize()) {
+        Canvas(modifier = Modifier.matchParentSize()) {
             val w = size.width
             val h = size.height
             val cut = 12.dp.toPx()
@@ -242,14 +253,15 @@ fun AdaptiveCyberVisorHeader(
         // Main Layout
         Column(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 14.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.SpaceBetween
+                .fillMaxWidth()
+                .heightIn(min = 68.dp)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.Center
         ) {
             // Row 1: Telemetry
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 // SLOT 1: SCORE / YOU
@@ -257,7 +269,8 @@ fun AdaptiveCyberVisorHeader(
                     label = if (gameMode == VisorGameMode.BLITZ_CLASH) "YOU" else "SCORE",
                     value = String.format(Locale.US, "%,d", score),
                     valueColor = if (gameMode == VisorGameMode.BLITZ_CLASH) Color(0xFF00E5FF) else Color.White,
-                    alignment = Alignment.Start
+                    alignment = Alignment.Start,
+                    modifier = Modifier.weight(1.1f)
                 )
 
                 // SLOT 2: MODE-SPECIFIC METRIC (TIME)
@@ -276,20 +289,15 @@ fun AdaptiveCyberVisorHeader(
                     valueColor = timeColor,
                     labelColor = if (isCriticalTime) Color(0xFFFF0055) else Color(0xFF5C8599),
                     alignment = Alignment.CenterHorizontally,
-                    modifier = if (isCriticalTime) Modifier.scale(pulseScale) else Modifier
+                    modifier = Modifier
+                        .weight(0.85f)
+                        .then(if (isCriticalTime) Modifier.scale(pulseScale) else Modifier)
                 )
 
                 // SLOT 3: MODE-SPECIFIC OBJECTIVE (LINES/CORES/FEVER/RIVAL)
                 val (objLabel, objValue, objColor) = when (gameMode) {
                     VisorGameMode.BLITZ_CLASH -> Triple("RIVAL", String.format(Locale.US, "%,d", rivalScore), Color(0xFFFF0055))
-                    VisorGameMode.CLASSIC -> {
-                        val isComboActive = comboStreak > 1
-                        Triple(
-                            if (isComboActive) "COMBO" else "LINES",
-                            if (isComboActive) "x$comboStreak" else "$linesCleared",
-                            if (isComboActive) Color(0xFFFF9900) else Color(0xFF00E5FF)
-                        )
-                    }
+                    VisorGameMode.CLASSIC -> Triple("LINES", "$linesCleared", Color(0xFF00E5FF))
                     VisorGameMode.ADVENTURE -> {
                         val label = when (objectiveType) {
                             ObjectiveType.LINE_CLEANSE -> "LINES"
@@ -325,7 +333,8 @@ fun AdaptiveCyberVisorHeader(
                 }
 
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1.2f),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     TelemetrySlot(
@@ -333,7 +342,7 @@ fun AdaptiveCyberVisorHeader(
                         value = objValue,
                         valueColor = objColor,
                         alignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.clickable { onPauseClick() }
+                        modifier = Modifier.weight(1f, fill = false)
                     )
 
                     if (gameMode == VisorGameMode.ADVENTURE) {
@@ -349,22 +358,28 @@ fun AdaptiveCyberVisorHeader(
                 // SLOT 4: TACTICAL PAUSE BUTTON
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0x2B00E5FF))
-                        .border(1.dp, Color(0xFF00E5FF), RoundedCornerShape(8.dp))
+                        .size(48.dp)
                         .clickable(enabled = isEnabled) {
                             SfxManager.playSfx(SfxType.MODAL_WHOOSH)
                             onPauseClick()
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0x2B00E5FF))
+                            .border(1.dp, Color(0xFF00E5FF), RoundedCornerShape(6.dp)),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(modifier = Modifier.width(3.dp).height(16.dp).background(Color.White, RoundedCornerShape(1.dp)))
-                        Box(modifier = Modifier.width(3.dp).height(16.dp).background(Color.White, RoundedCornerShape(1.dp)))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(3.5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(modifier = Modifier.width(3.dp).height(14.dp).background(Color.White, RoundedCornerShape(1.dp)))
+                            Box(modifier = Modifier.width(3.dp).height(14.dp).background(Color.White, RoundedCornerShape(1.dp)))
+                        }
                     }
                 }
             }
@@ -374,6 +389,127 @@ fun AdaptiveCyberVisorHeader(
                     purity = purityIntegrity,
                     modifier = Modifier.padding(top = 4.dp)
                 )
+            } else if (gameMode == VisorGameMode.CLASSIC || gameMode == VisorGameMode.TIME_BLITZ) {
+                ApexPaceHairline(
+                    score = score,
+                    personalBest = highScore,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 3.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ApexPaceHairline(
+    score: Long,
+    personalBest: Long,
+    modifier: Modifier = Modifier
+) {
+    val isFirstRunRecord = personalBest <= 0L && score > 0L
+    val isNewRecord = (personalBest > 0L && score > personalBest) || isFirstRunRecord
+    val targetProgress = when {
+        isNewRecord -> 1f
+        personalBest > 0L -> (score.toFloat() / personalBest.toFloat()).coerceIn(0f, 1f)
+        else -> 0f
+    }
+    val animatedProgress by animateFloatAsState(
+        targetValue = targetProgress,
+        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+        label = "apexPaceFill"
+    )
+    val pct = (targetProgress * 100f).toInt().coerceIn(0, 100)
+
+    val recordTransition = rememberInfiniteTransition(label = "apexRecordGlow")
+    val recordGlow by recordTransition.animateFloat(
+        initialValue = 0.65f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 520, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "apexRecordAlpha"
+    )
+
+    val leftLabel = when {
+        isNewRecord -> "★ NEW APEX RECORD"
+        personalBest <= 0L -> "APEX PACE // BASELINE"
+        else -> "APEX PACE // $pct%"
+    }
+    val rightLabel = when {
+        isNewRecord && personalBest > 0L -> "+${String.format(Locale.US, "%,d", score - personalBest)} VS PB"
+        personalBest > 0L -> "PB ${String.format(Locale.US, "%,d", personalBest)}"
+        else -> "UNSET"
+    }
+    val leftColor = when {
+        isNewRecord -> Color(0xFFFFD700).copy(alpha = recordGlow)
+        targetProgress >= 0.8f -> Color(0xFF00E5FF)
+        else -> Color(0xFF7EA6BE)
+    }
+
+    Column(modifier = modifier) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = leftLabel,
+                color = leftColor,
+                fontSize = 9.sp,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.6.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = rightLabel,
+                color = if (isNewRecord) Color(0xFFFFE082) else Color(0xFF5C8599),
+                fontSize = 9.sp,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(modifier = Modifier.height(2.dp))
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(2.dp)
+        ) {
+            val trackBrush = Brush.horizontalGradient(
+                listOf(Color(0xFF0C1A2B), Color(0xFF152942))
+            )
+            drawRect(brush = trackBrush, size = size)
+
+            val fillWidth = (size.width * animatedProgress).coerceIn(0f, size.width)
+            if (fillWidth > 0f) {
+                val fillColors = if (isNewRecord) {
+                    listOf(
+                        Color(0xFFFFA000).copy(alpha = recordGlow),
+                        Color(0xFFFFD700).copy(alpha = recordGlow),
+                        Color.White.copy(alpha = 0.9f * recordGlow)
+                    )
+                } else {
+                    listOf(Color(0xFF007EA7), Color(0xFF00E5FF))
+                }
+                drawRect(
+                    brush = Brush.horizontalGradient(fillColors),
+                    size = androidx.compose.ui.geometry.Size(fillWidth, size.height)
+                )
+                if (!isNewRecord && animatedProgress in 0.02f..0.99f) {
+                    drawCircle(
+                        color = Color.White,
+                        radius = size.height * 0.9f,
+                        center = Offset(fillWidth, size.height / 2f)
+                    )
+                }
             }
         }
     }
@@ -590,14 +726,20 @@ private fun TelemetrySlot(
             fontSize = 9.sp,
             fontFamily = FontFamily.Monospace,
             fontWeight = FontWeight.Bold,
-            letterSpacing = 1.sp
+            letterSpacing = 0.8.sp,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
         )
         Text(
             text = value,
             color = valueColor,
-            fontSize = 17.sp,
+            fontSize = 16.sp,
             fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.Black
+            fontWeight = FontWeight.Black,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

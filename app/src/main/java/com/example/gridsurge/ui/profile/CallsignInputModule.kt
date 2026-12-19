@@ -11,13 +11,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.gridsurge.R
 import com.example.gridsurge.meta.engine.CallsignValidator
 import com.example.gridsurge.meta.model.CallsignValidationState
 import com.example.gridsurge.ui.theme.ChakraPetchFontFamily
@@ -30,6 +28,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 @Composable
 fun CallsignInputModule(
     initialCallsign: String,
+    terminalId: String = "",
     onCallsignConfirmed: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -39,19 +38,13 @@ fun CallsignInputModule(
 
     LaunchedEffect(Unit) {
         snapshotFlow { rawText }
-            .debounce(350)
+            .debounce(250)
             .distinctUntilChanged()
             .collectLatest { query ->
                 if (query.isBlank()) {
                     validationState = CallsignValidationState.Idle
                 } else {
-                    val local = CallsignValidator.validateLocally(query)
-                    if (local is CallsignValidationState.Invalid) {
-                        validationState = local
-                    } else {
-                        validationState = CallsignValidationState.CheckingAvailability
-                        validationState = CallsignValidator.checkAvailabilityOnBackend(query)
-                    }
+                    validationState = CallsignValidator.validateLocally(query)
                 }
             }
     }
@@ -135,20 +128,30 @@ fun CallsignInputModule(
             enter = fadeIn(),
             exit = fadeOut()
         ) {
-            val message = when (val state = validationState) {
-                is CallsignValidationState.ValidAvailable -> "CALLSIGN AVAILABLE // UNLOCKED"
-                is CallsignValidationState.CheckingAvailability -> "QUERYING SECURE REGISTRY..."
-                is CallsignValidationState.Invalid -> state.reason
-                CallsignValidationState.Idle -> ""
+            Column {
+                val message = when (val state = validationState) {
+                    is CallsignValidationState.ValidAvailable -> "✓ CALLSIGN READY"
+                    is CallsignValidationState.CheckingAvailability -> "VERIFYING IDENTITY MATRIX..."
+                    is CallsignValidationState.Invalid -> state.reason
+                    CallsignValidationState.Idle -> ""
+                }
+                Text(
+                    text = message,
+                    color = stateColor,
+                    fontSize = 10.sp,
+                    fontFamily = ChakraPetchFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.5.sp
+                )
+                if (validationState is CallsignValidationState.ValidAvailable && terminalId.isNotBlank()) {
+                    Text(
+                        text = "TERMINAL ID $terminalId",
+                        color = Color(0xFF4C617F),
+                        fontSize = 9.sp,
+                        fontFamily = ChakraPetchFontFamily
+                    )
+                }
             }
-            Text(
-                text = message,
-                color = stateColor,
-                fontSize = 10.sp,
-                fontFamily = ChakraPetchFontFamily,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.5.sp
-            )
         }
     }
 }

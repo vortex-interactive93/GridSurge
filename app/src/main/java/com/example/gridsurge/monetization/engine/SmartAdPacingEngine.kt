@@ -59,7 +59,9 @@ class SmartAdPacingEngine(
         }
 
         // 3. Rewarded suppression shield (Reward players for watching opt-in ads)
-        if (now - metrics.lastRewardedTimestampMs < thresholds.rewardedSuppressionWindowMs) {
+        if (metrics.lastRewardedTimestampMs > 0L &&
+            (now - metrics.lastRewardedTimestampMs < thresholds.rewardedSuppressionWindowMs)
+        ) {
             return AdEligibilityResult.SUPPRESSED_BY_REWARDED
         }
 
@@ -69,7 +71,9 @@ class SmartAdPacingEngine(
         }
 
         // 5. Standard time cooldown
-        if (now - metrics.lastAdTimestampMs < thresholds.minTimeBetweenInterstitialsMs) {
+        if (metrics.lastAdTimestampMs > 0L &&
+            (now - metrics.lastAdTimestampMs < thresholds.minTimeBetweenInterstitialsMs)
+        ) {
             return AdEligibilityResult.ON_COOLDOWN
         }
 

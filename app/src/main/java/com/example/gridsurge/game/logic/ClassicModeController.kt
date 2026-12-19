@@ -1,10 +1,13 @@
 package com.example.gridsurge.game.logic
 
+import android.os.SystemClock
+import com.example.gridsurge.core.CellType
 import com.example.gridsurge.core.ClearResult
 import com.example.gridsurge.core.GridEngine
 import com.example.gridsurge.game.engine.BitboardFeasibilityEngine
 import com.example.gridsurge.game.fx.JuiceCoordinator
 import com.example.gridsurge.game.model.PolyShape
+import com.example.gridsurge.game.model.PolyominoCatalog
 import com.example.gridsurge.game.spawner.ClassicPieceSpawner
 
 class ClassicModeController(
@@ -15,6 +18,10 @@ class ClassicModeController(
 
     var linesClearedTotal: Int = 0
         private set
+
+    fun seedLinesCleared(count: Int) {
+        linesClearedTotal = count.coerceAtLeast(0)
+    }
 
     var surgeStreakMultiplier: Int = 1
         private set
@@ -33,48 +40,60 @@ class ClassicModeController(
 
     private val preSeededTileMask = Array(8) { BooleanArray(8) { false } }
 
-    fun initializeMatch() {
+    fun initializeMatch(isWalkthrough: Boolean = false) {
         linesClearedTotal = 0
         surgeStreakMultiplier = 1
         isPurgeBountyClaimed = false
         spawner.reset()
+        spawner.isWalkthroughTray = isWalkthrough
 
-        val seedResult = ClassicSeedGenerator.generateSeed()
+        val seedResult = if (isWalkthrough) {
+            ClassicSeedGenerator.generateWalkthroughSeed()
+        } else {
+            ClassicSeedGenerator.generateSeed()
+        }
         currentSeedType = seedResult.seedType
         preSeededInitialCount = seedResult.initialBlockCount
         preSeededRemainingCount = seedResult.initialBlockCount
 
-        // Copy discrete tile tracking mask & populate grid
+        val seedPalette = intArrayOf(
+            PolyominoCatalog.COLOR_CYAN,
+            PolyominoCatalog.COLOR_GREEN,
+            PolyominoCatalog.COLOR_YELLOW,
+            PolyominoCatalog.COLOR_ORANGE,
+            PolyominoCatalog.COLOR_PURPLE
+        )
+
+        // Copy discrete tile tracking mask & populate grid with distinct palette colors
         for (r in 0 until 8) {
             for (c in 0 until 8) {
                 preSeededTileMask[r][c] = seedResult.preSeededMask[r][c]
-                engine.setGridValue(c, r, seedResult.grid[r][c])
+                val seedVal = seedResult.grid[r][c]
+                if (seedVal > 0) {
+                    engine.setGridValue(c, r, CellType.STANDARD_BLOCK.id)
+                    engine.setCellColor(c, r, seedPalette[(seedVal - 1) % seedPalette.size])
+                } else {
+                    engine.setGridValue(c, r, CellType.EMPTY.id)
+                    engine.setCellColor(c, r, 0)
+                }
             }
+        }
+
+        seedResult.preArmedPulseNodes.forEach { (r, c) ->
+            engine.setPulseNode(c, r, true)
         }
     }
 
-    fun processMove(result: ClearResult): Long {
+    fun processMove(result: ClearResult, now: Long = SystemClock.uptimeMillis()): Long {
         val clearedRows = result.clearedRows
         val clearedCols = result.clearedCols
         val totalLines = result.totalLines
 
         if (totalLines > 0) {
             linesClearedTotal += totalLines
-            
+
             // Increment Surge Streak Multiplier up to 5x
             surgeStreakMultiplier = (surgeStreakMultiplier + 1).coerceAtMost(5)
-
-            // Exponential Scoring
-            val baseLineScore = when (totalLines) {
-                1 -> 100L
-                2 -> 300L
-                3 -> 700L
-                4 -> 1500L
-                else -> 2000L
-            }
-
-            val totalLineScore = baseLineScore * surgeStreakMultiplier
-            engine.score += totalLineScore
 
             // --- Track Cleared Pre-Seeded Tiles ---
             for (r in clearedRows) {
@@ -107,7 +126,13 @@ class ClassicModeController(
                     }
                 }
                 val label = if (crossShatterTriggered) "CROSS SHATTER!" else "CROSS CLEAR!"
-                juiceCoordinator.spawnPopup(0f, 0f, label, 0xFF00FF66.toInt(), 0L)
+                juiceCoordinator.spawnPopup(
+                    juiceCoordinator.boardRect.centerX(),
+                    juiceCoordinator.boardRect.top + juiceCoordinator.boardRect.height() * 0.09f,
+                    label,
+                    0xFF00FF66.toInt(),
+                    now
+                )
             }
 
             // --- Grid Purge Bounty Check ---
@@ -115,7 +140,13 @@ class ClassicModeController(
                 isPurgeBountyClaimed = true
                 engine.score += 2000L
                 surgeStreakMultiplier = (surgeStreakMultiplier + 1).coerceAtMost(5)
-                juiceCoordinator.spawnPopup(0f, 0f, "+2,000 PTS // PURGE BOUNTY!", 0xFFFFD600.toInt(), 0L)
+                juiceCoordinator.spawnPopup(
+                    juiceCoordinator.boardRect.centerX(),
+                    juiceCoordinator.boardRect.bottom - juiceCoordinator.boardRect.height() * 0.09f,
+                    "+2,000 PTS // PURGE BOUNTY!",
+                    0xFFFFD600.toInt(),
+                    now
+                )
             }
         } else {
             // Reset surge streak multiplier on non-clearing move
@@ -132,7 +163,7 @@ class ClassicModeController(
      * 3. Resets combo streak to 1x for leaderboard fairness.
      * 4. Discards stalled tray and generates 3 fresh, viable pieces.
      */
-    fun executeEmpRevive(): Array<PolyShape?> {
+    fun executeEmpRevive(now: Long = SystemClock.uptimeMillis()): Array<PolyShape?> {
         for (r in 2..5) {
             for (c in 2..5) {
                 if (preSeededTileMask[r][c]) {
@@ -156,7 +187,13 @@ class ClassicModeController(
             isPurgeBountyClaimed = true
             engine.score += 2000L
             surgeStreakMultiplier = (surgeStreakMultiplier + 1).coerceAtMost(5)
-            juiceCoordinator.spawnPopup(0f, 0f, "+2,000 PTS // PURGE BOUNTY!", 0xFFFFD600.toInt(), 0L)
+            juiceCoordinator.spawnPopup(
+                juiceCoordinator.boardRect.centerX(),
+                juiceCoordinator.boardRect.bottom - juiceCoordinator.boardRect.height() * 0.09f,
+                "+2,000 PTS // PURGE BOUNTY!",
+                0xFFFFD600.toInt(),
+                now
+            )
         }
 
         return freshTray

@@ -1,5 +1,8 @@
 package com.example.gridsurge.ui.store
 
+import android.app.Activity
+import android.widget.Toast
+import com.example.gridsurge.billing.BillingManager
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -44,7 +47,9 @@ import com.example.gridsurge.store.data.StoreCatalog
 import com.example.gridsurge.store.model.StoreCategory
 import com.example.gridsurge.store.model.StoreProduct
 import com.example.gridsurge.ui.Screen
+import com.example.gridsurge.ui.components.CyberStoreShaderSandboxCard
 import com.example.gridsurge.ui.components.StarVaultPill
+import com.example.gridsurge.ui.modifiers.agslCyberBackdrop
 import com.example.gridsurge.ui.modifiers.cyberBorderGlow
 import com.example.gridsurge.ui.theme.ChakraPetchFontFamily
 import com.example.gridsurge.ui.theme.OrbitronFontFamily
@@ -55,16 +60,17 @@ import kotlin.math.sin
 @Composable
 fun CyberStoreScreen(
     profileManager: PlayerProfileManager,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onOpenArmory: (() -> Unit)? = null
 ) {
     val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
 
     val stars by profileManager.starCurrency.collectAsState()
     val isNoAdsPurchased by profileManager.isNoAdsPurchased.collectAsState()
+    val pendingPurchaseMsg by BillingManager.pendingPurchaseMessage.collectAsState()
 
     var selectedCategory by remember { mutableStateOf(StoreCategory.FEATURED) }
-    var isFreeRationClaimed by remember { mutableStateOf(false) }
 
     // Split: 4 standard grid packs, 1 Overlord apex pack
     val standardGridPacks = remember { StoreCatalog.STANDARD_GRID_PACKS }
@@ -77,31 +83,55 @@ fun CyberStoreScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF040711))
+            .agslCyberBackdrop(
+                primaryColor = Color(0xFFFFB300),
+                secondaryColor = Color(0xFF7C4DFF)
+            )
     ) {
-        // Perspective Ambient Commerce Grid
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            val lines = 14
-            for (i in 0..lines) {
-                val y = (h / lines) * i
-                drawLine(
-                    color = Color(0xFFFFB300).copy(alpha = 0.035f),
-                    start = Offset(0f, y),
-                    end = Offset(w, y),
-                    strokeWidth = 1f
-                )
-            }
-        }
+
+        val topCutoutInset = WindowInsets.displayCutout.asPaddingValues().calculateTopPadding()
+        val topStatusInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+        val topSafeDrawingInset = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
+        val safeTopInset = maxOf(topCutoutInset, topStatusInset, topSafeDrawingInset, 28.dp)
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
+                .padding(top = safeTopInset + 6.dp)
                 .navigationBarsPadding()
                 .padding(horizontal = 14.dp)
         ) {
+            if (!pendingPurchaseMsg.isNullOrBlank()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 6.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0x33FFB300))
+                        .border(1.dp, Color(0xFFFFB300), RoundedCornerShape(8.dp))
+                        .clickable { BillingManager.clearPendingPurchaseMessage() }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = pendingPurchaseMsg!!,
+                        color = Color(0xFFFFD54F),
+                        fontSize = 10.sp,
+                        fontFamily = ChakraPetchFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "DISMISS",
+                        color = Color.White,
+                        fontSize = 9.sp,
+                        fontFamily = ChakraPetchFontFamily,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
             // ==================== 1. TOP COMMAND TELEMETRY ====================
             Row(
                 modifier = Modifier
@@ -138,14 +168,20 @@ fun CyberStoreScreen(
                     )
                 }
 
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.weight(1f).padding(horizontal = 4.dp)
+                ) {
                     Text(
                         text = "STAR VAULT",
                         color = Color.White,
                         fontSize = 15.sp,
                         fontFamily = OrbitronFontFamily,
                         fontWeight = FontWeight.Black,
-                        letterSpacing = 1.5.sp
+                        letterSpacing = 1.5.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                     )
                     Text(
                         text = "NEURAL EXCHANGE & CAPITAL RESERVES",
@@ -153,7 +189,10 @@ fun CyberStoreScreen(
                         fontSize = 8.sp,
                         fontFamily = ChakraPetchFontFamily,
                         fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.sp
+                        letterSpacing = 1.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                     )
                 }
 
@@ -206,6 +245,9 @@ fun CyberStoreScreen(
                 }
             }
 
+            var isClaimingRation by remember { mutableStateOf(false) }
+            val isFreeRationClaimed = profileManager.isDailyRationClaimedToday()
+
             // ==================== 3. COMMERCE STREAM (SCROLLABLE) ====================
             LazyColumn(
                 modifier = Modifier
@@ -220,28 +262,42 @@ fun CyberStoreScreen(
                             FreeDailyRationCard(
                                 isClaimed = isFreeRationClaimed,
                                 onClaim = {
-                                    SfxManager.playSfx(SfxType.LEVEL_COMPLETE)
-                                    coroutineScope.launch {
-                                        profileManager.addStars(50)
-                                        isFreeRationClaimed = true
+                                    if (!isClaimingRation && !isFreeRationClaimed) {
+                                        isClaimingRation = true
+                                        SfxManager.playSfx(SfxType.STAR_REWARD)
+                                        val claimed = profileManager.claimDailyRation(50)
+                                        if (claimed) {
+                                            Toast.makeText(context, "DAILY RATION CLAIMED // +50 ★", Toast.LENGTH_SHORT).show()
+                                        }
+                                        isClaimingRation = false
                                     }
                                 }
                             )
                         }
 
+                        val currentActivity = context as? Activity
+
                         if (!isNoAdsPurchased) {
                             item {
                                 HeroBundleCard(
                                     product = StoreCatalog.HERO_BUNDLE,
+                                    isPurchased = isNoAdsPurchased,
                                     onPurchase = {
-                                        SfxManager.playSfx(SfxType.LEVEL_COMPLETE)
-                                        coroutineScope.launch {
-                                            profileManager.addStars(StoreCatalog.HERO_BUNDLE.starAmount + StoreCatalog.HERO_BUNDLE.bonusStarAmount)
-                                            profileManager.setNoAdsPurchased(true)
+                                        SfxManager.playSfx(SfxType.UI_CONFIRM)
+                                        if (currentActivity != null) {
+                                            BillingManager.launchPurchaseFlow(currentActivity, StoreCatalog.HERO_BUNDLE.playStoreSku)
+                                        } else {
+                                            Toast.makeText(context, "STORE UNAVAILABLE — TRY AGAIN", Toast.LENGTH_SHORT).show()
                                         }
                                     }
                                 )
                             }
+                        }
+
+                        item {
+                            CyberStoreShaderSandboxCard(
+                                onOpenArmory = onOpenArmory
+                            )
                         }
 
                         val chunkedStandard = standardGridPacks.chunked(2)
@@ -255,9 +311,11 @@ fun CyberStoreScreen(
                                         product = pack,
                                         modifier = Modifier.weight(1f),
                                         onPurchase = {
-                                            SfxManager.playSfx(SfxType.LEVEL_COMPLETE)
-                                            coroutineScope.launch {
-                                                profileManager.addStars(pack.starAmount + pack.bonusStarAmount)
+                                            SfxManager.playSfx(SfxType.UI_CONFIRM)
+                                            if (currentActivity != null) {
+                                                BillingManager.launchPurchaseFlow(currentActivity, pack.playStoreSku)
+                                            } else {
+                                                Toast.makeText(context, "STORE UNAVAILABLE — TRY AGAIN", Toast.LENGTH_SHORT).show()
                                             }
                                         }
                                     )
@@ -269,9 +327,11 @@ fun CyberStoreScreen(
                             OverlordApexCard(
                                 product = overlordPack,
                                 onPurchase = {
-                                    SfxManager.playSfx(SfxType.LEVEL_COMPLETE)
-                                    coroutineScope.launch {
-                                        profileManager.addStars(overlordPack.starAmount + overlordPack.bonusStarAmount)
+                                    SfxManager.playSfx(SfxType.UI_CONFIRM)
+                                    if (currentActivity != null) {
+                                        BillingManager.launchPurchaseFlow(currentActivity, overlordPack.playStoreSku)
+                                    } else {
+                                        Toast.makeText(context, "STORE UNAVAILABLE — TRY AGAIN", Toast.LENGTH_SHORT).show()
                                     }
                                 }
                             )
@@ -283,10 +343,14 @@ fun CyberStoreScreen(
                             FreeDailyRationCard(
                                 isClaimed = isFreeRationClaimed,
                                 onClaim = {
-                                    SfxManager.playSfx(SfxType.LEVEL_COMPLETE)
-                                    coroutineScope.launch {
-                                        profileManager.addStars(50)
-                                        isFreeRationClaimed = true
+                                    if (!isClaimingRation && !isFreeRationClaimed) {
+                                        isClaimingRation = true
+                                        SfxManager.playSfx(SfxType.STAR_REWARD)
+                                        val claimed = profileManager.claimDailyRation(50)
+                                        if (claimed) {
+                                            Toast.makeText(context, "DAILY RATION CLAIMED // +50 ★", Toast.LENGTH_SHORT).show()
+                                        }
+                                        isClaimingRation = false
                                     }
                                 }
                             )
@@ -303,9 +367,12 @@ fun CyberStoreScreen(
                                         product = pack,
                                         modifier = Modifier.weight(1f),
                                         onPurchase = {
-                                            SfxManager.playSfx(SfxType.LEVEL_COMPLETE)
-                                            coroutineScope.launch {
-                                                profileManager.addStars(pack.starAmount + pack.bonusStarAmount)
+                                            SfxManager.playSfx(SfxType.UI_CONFIRM)
+                                            val currentActivity = context as? Activity
+                                            if (currentActivity != null) {
+                                                BillingManager.launchPurchaseFlow(currentActivity, pack.playStoreSku)
+                                            } else {
+                                                Toast.makeText(context, "STORE UNAVAILABLE — TRY AGAIN", Toast.LENGTH_SHORT).show()
                                             }
                                         }
                                     )
@@ -317,9 +384,12 @@ fun CyberStoreScreen(
                             OverlordApexCard(
                                 product = overlordPack,
                                 onPurchase = {
-                                    SfxManager.playSfx(SfxType.LEVEL_COMPLETE)
-                                    coroutineScope.launch {
-                                        profileManager.addStars(overlordPack.starAmount + overlordPack.bonusStarAmount)
+                                    SfxManager.playSfx(SfxType.UI_CONFIRM)
+                                    val currentActivity = context as? Activity
+                                    if (currentActivity != null) {
+                                        BillingManager.launchPurchaseFlow(currentActivity, overlordPack.playStoreSku)
+                                    } else {
+                                        Toast.makeText(context, "STORE UNAVAILABLE — TRY AGAIN", Toast.LENGTH_SHORT).show()
                                     }
                                 }
                             )
@@ -327,19 +397,26 @@ fun CyberStoreScreen(
                     }
 
                     StoreCategory.VIP_ACCESS -> {
-                        if (!isNoAdsPurchased) {
-                            item {
-                                HeroBundleCard(
-                                    product = StoreCatalog.HERO_BUNDLE,
-                                    onPurchase = {
-                                        SfxManager.playSfx(SfxType.LEVEL_COMPLETE)
-                                        coroutineScope.launch {
-                                            profileManager.addStars(StoreCatalog.HERO_BUNDLE.starAmount + StoreCatalog.HERO_BUNDLE.bonusStarAmount)
-                                            profileManager.setNoAdsPurchased(true)
-                                        }
+                        item {
+                            HeroBundleCard(
+                                product = StoreCatalog.HERO_BUNDLE,
+                                isPurchased = isNoAdsPurchased,
+                                onPurchase = {
+                                    SfxManager.playSfx(SfxType.UI_CONFIRM)
+                                    val currentActivity = context as? Activity
+                                    if (currentActivity != null) {
+                                        BillingManager.launchPurchaseFlow(currentActivity, StoreCatalog.HERO_BUNDLE.playStoreSku)
+                                    } else {
+                                        Toast.makeText(context, "STORE UNAVAILABLE — TRY AGAIN", Toast.LENGTH_SHORT).show()
                                     }
-                                )
-                            }
+                                }
+                            )
+                        }
+
+                        item {
+                            CyberStoreShaderSandboxCard(
+                                onOpenArmory = onOpenArmory
+                            )
                         }
                     }
                 }
@@ -361,7 +438,16 @@ fun CyberStoreScreen(
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
-                                .clickable { SfxManager.playSfx(SfxType.UI_CONFIRM) }
+                                .clickable {
+                                    SfxManager.playSfx(SfxType.UI_CONFIRM)
+                                    BillingManager.restorePurchases { success ->
+                                        if (success) {
+                                            Toast.makeText(context, "RESTORE COMPLETED — PURCHASES HYDRATED", Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            Toast.makeText(context, "RESTORE COMPLETED", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                }
                                 .padding(horizontal = 12.dp, vertical = 6.dp)
                         )
                         Text(
@@ -510,8 +596,10 @@ private fun CurrencyPackCard(
                     .border(0.8.dp, Color.White.copy(alpha = 0.3f), RoundedCornerShape(6.dp)),
                 contentAlignment = Alignment.Center
             ) {
+                val detailsMap by BillingManager.productDetailsMap.collectAsState()
+                val livePrice = detailsMap[product.playStoreSku]?.oneTimePurchaseOfferDetailsList?.firstOrNull()?.formattedPrice ?: product.priceFormatted
                 Text(
-                    text = product.priceFormatted,
+                    text = livePrice,
                     color = product.tier.buttonTextColor,
                     fontSize = 11.sp,
                     fontFamily = OrbitronFontFamily,
@@ -631,6 +719,7 @@ private fun FreeDailyRationCard(
 @Composable
 private fun HeroBundleCard(
     product: StoreProduct,
+    isPurchased: Boolean = false,
     onPurchase: () -> Unit
 ) {
     val infiniteTransition = rememberInfiniteTransition(label = "heroGleam")
@@ -658,7 +747,7 @@ private fun HeroBundleCard(
                 )
             )
             .border(1.5.dp, Color(0xFFFFB300), RoundedCornerShape(14.dp))
-            .clickable { onPurchase() }
+            .clickable(enabled = !isPurchased) { onPurchase() }
             .padding(14.dp)
     ) {
         Canvas(modifier = Modifier.matchParentSize()) {
@@ -722,8 +811,10 @@ private fun HeroBundleCard(
                     }
                 }
 
+                val detailsMap by BillingManager.productDetailsMap.collectAsState()
+                val livePrice = detailsMap[product.playStoreSku]?.oneTimePurchaseOfferDetailsList?.firstOrNull()?.formattedPrice ?: product.priceFormatted
                 Text(
-                    text = product.priceFormatted,
+                    text = livePrice,
                     color = Color.White,
                     fontSize = 18.sp,
                     fontFamily = OrbitronFontFamily,
@@ -750,12 +841,15 @@ private fun HeroBundleCard(
             }
 
             Text(
-                text = "Permanently disables interstitial ads across all modes and provides an immediate capital injection of 2,500 Stars + 1,000 Bonus Stars.",
+                text = "Permanently removes forced interstitial ads across all modes while optional rewarded bonus ads remain available for extra rewards. Includes an immediate capital injection of 3,500 Stars.",
                 color = Color(0xFF8FA3BF),
                 fontSize = 9.sp,
                 fontFamily = ChakraPetchFontFamily,
                 lineHeight = 12.sp
             )
+
+            val detailsMap by BillingManager.productDetailsMap.collectAsState()
+            val livePrice = detailsMap[product.playStoreSku]?.oneTimePurchaseOfferDetailsList?.firstOrNull()?.formattedPrice ?: product.priceFormatted
 
             Box(
                 modifier = Modifier
@@ -763,14 +857,21 @@ private fun HeroBundleCard(
                     .height(42.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(
-                        Brush.horizontalGradient(
-                            listOf(Color(0xFFFFB300), Color(0xFFFF8F00))
-                        )
-                    ),
+                        if (isPurchased) {
+                            Brush.horizontalGradient(
+                                listOf(Color(0xFF00E676), Color(0xFF00B0FF))
+                            )
+                        } else {
+                            Brush.horizontalGradient(
+                                listOf(Color(0xFFFFB300), Color(0xFFFF8F00))
+                            )
+                        }
+                    )
+                    .clickable(enabled = !isPurchased) { onPurchase() },
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "▶ AUTHORIZE PURCHASE // ${product.priceFormatted}",
+                    text = if (isPurchased) "✓ ACTIVE // NEURAL BYPASS ACTIVE" else "▶ AUTHORIZE PURCHASE // $livePrice",
                     color = Color(0xFF040711),
                     fontSize = 11.sp,
                     fontFamily = OrbitronFontFamily,
@@ -962,6 +1063,8 @@ private fun OverlordApexCard(
 
                 Spacer(modifier = Modifier.height(2.dp))
 
+                val detailsMap by BillingManager.productDetailsMap.collectAsState()
+                val livePrice = detailsMap[product.playStoreSku]?.oneTimePurchaseOfferDetailsList?.firstOrNull()?.formattedPrice ?: product.priceFormatted
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -975,7 +1078,7 @@ private fun OverlordApexCard(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "▶ ACQUIRE // ${product.priceFormatted}",
+                        text = "▶ ACQUIRE // $livePrice",
                         color = Color.White,
                         fontSize = 12.sp,
                         fontFamily = OrbitronFontFamily,

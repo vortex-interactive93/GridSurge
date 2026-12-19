@@ -29,7 +29,9 @@ data class BossBattleState(
     val maxHp: Int = 100,
     val currentHp: Int = 100,
     val phase: BossPhase = BossPhase.SHIELDED,
-    val shieldPylonIndices: Set<Int> = setOf(9, 14, 49, 54), // Corner nodes protecting core
+    val shieldPylonIndices: Set<Int> = setOf(9, 14, 49, 54), // Corner/offset nodes protecting core
+    val initialPylonIndices: Set<Int> = setOf(9, 14, 49, 54),
+    val phase2MaxHits: Int = 3,
     val movesUntilJammerPulse: Int = 5,
     val jammedSlotIndex: Int? = null, // Dock slot (0, 1, or 2) locked by EMP
     val jammedTurnsRemaining: Int = 0,

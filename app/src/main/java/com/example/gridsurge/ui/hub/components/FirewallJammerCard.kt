@@ -222,8 +222,27 @@ fun FirewallJammerCard(
                     }
                 }
 
-                // Secondary CTA: Upgrade to Permanent VIP
-                if (!state.isPermanentNoAds) {
+                // Secondary CTA: Upgrade to Permanent VIP or VIP Active badge
+                if (state.isPermanentNoAds) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(38.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0x2200FF66))
+                            .border(0.8.dp, Color(0xFF00FF66), RoundedCornerShape(6.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "VIP ACTIVE ✓",
+                            color = Color(0xFF00FF66),
+                            fontSize = 8.5.sp,
+                            fontFamily = OrbitronFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.5.sp
+                        )
+                    }
+                } else {
                     Box(
                         modifier = Modifier
                             .weight(1f)

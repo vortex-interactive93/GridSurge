@@ -87,21 +87,19 @@ class OneShotSpriteVfxEngine(context: Context) {
             val progress = elapsed.toFloat() / spec.durationMs
             val frameIndex = (progress * spec.totalFrames).toInt().coerceIn(0, spec.totalFrames - 1)
 
-            if (bmp != null) {
-                val frameW = bmp.width / spec.cols
-                val frameH = bmp.height / spec.rows
-                val col = frameIndex % spec.cols
-                val row = frameIndex / spec.cols
+            val frameW = bmp.width / spec.cols
+            val frameH = bmp.height / spec.rows
+            val col = frameIndex % spec.cols
+            val row = frameIndex / spec.cols
 
-                srcRect.set(
-                    col * frameW,
-                    row * frameH,
-                    (col + 1) * frameW,
-                    (row + 1) * frameH
-                )
+            srcRect.set(
+                col * frameW,
+                row * frameH,
+                (col + 1) * frameW,
+                (row + 1) * frameH
+            )
 
-                canvas.drawBitmap(bmp, srcRect, instance.bounds, screenPaint)
-            }
+            canvas.drawBitmap(bmp, srcRect, instance.bounds, screenPaint)
         }
     }
 
@@ -124,5 +122,11 @@ class OneShotSpriteVfxEngine(context: Context) {
         )
 
         canvas.drawBitmap(bmp, srcRect, bounds, screenPaint)
+    }
+
+    fun recycle() {
+        clearAll()
+        bitmapCache.values.forEach { if (!it.isRecycled) it.recycle() }
+        bitmapCache.clear()
     }
 }

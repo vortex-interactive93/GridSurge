@@ -98,7 +98,7 @@ fun DirectiveCard(
             triggerKey = claimToastKey,
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .offset(y = (-10).dp)
+                .padding(top = 2.dp, end = 2.dp)
         )
 
         // Specular Sheen Pass for Claimable Directives

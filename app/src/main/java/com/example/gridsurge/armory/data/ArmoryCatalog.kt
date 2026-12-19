@@ -43,7 +43,7 @@ object ArmoryCatalog {
             callsign = "SINGULARITY SHARD",
             description = "Dark matter matrix fragment with event-horizon gravitational distortion.",
             priceStars = 6000,
-            rarity = ItemRarity.ANOMALY,
+            rarity = ItemRarity.PROTOTYPE,
             skinRes = R.drawable.skin_voidborn_purple,
             glowColor = Color(0xFFD500F9)
         ),
@@ -53,7 +53,7 @@ object ArmoryCatalog {
             callsign = "SUBSPACE GRID",
             description = "Non-local polyomino lattice bound by persistent quantum entanglement.",
             priceStars = 10000,
-            rarity = ItemRarity.TACTICAL,
+            rarity = ItemRarity.PROTOTYPE,
             skinRes = R.drawable.skin_quantum_matrix_cyan,
             glowColor = Color(0xFF00E5FF)
         ),
@@ -66,6 +66,36 @@ object ArmoryCatalog {
             rarity = ItemRarity.ANOMALY,
             skinRes = R.drawable.skin_hypercube_prism_cyan,
             glowColor = Color(0xFF00E5FF)
+        ),
+        ArmoryItem.BlockSkinItem(
+            id = "singularity_horizon",
+            name = "SINGULARITY HORIZON",
+            callsign = "EVENT HORIZON // EXOTIC",
+            description = "Black hole event horizon core with active accretion ring photon lensing.",
+            priceStars = 20000,
+            rarity = ItemRarity.EXOTIC,
+            skinRes = R.drawable.skin_singularity_horizon,
+            glowColor = Color(0xFF00E5FF)
+        ),
+        ArmoryItem.BlockSkinItem(
+            id = "supernova_plasma",
+            name = "SUPERNOVA PLASMA",
+            callsign = "STELLAR CORONA // EXOTIC",
+            description = "Volatile solar plasma turbulence core with white-hot fusion flares.",
+            priceStars = 25000,
+            rarity = ItemRarity.EXOTIC,
+            skinRes = R.drawable.skin_supernova_plasma,
+            glowColor = Color(0xFFFFB300)
+        ),
+        ArmoryItem.BlockSkinItem(
+            id = "quantum_tesseract",
+            name = "QUANTUM TESSERACT",
+            callsign = "4D HYPERCUBE // APEX",
+            description = "4D hypercube core with chromatic dispersion & iridescent prism sheen.",
+            priceStars = 30000,
+            rarity = ItemRarity.APEX,
+            skinRes = R.drawable.skin_quantum_tesseract,
+            glowColor = Color(0xFFE040FB)
         )
     )
 

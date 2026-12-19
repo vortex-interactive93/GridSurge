@@ -32,9 +32,9 @@ class ComboStateManager(var maxGraceMoves: Int = 2) {
     val currentState: ComboState
         get() = when {
             currentStreak == 0 -> ComboState.INACTIVE
-            graceMovesRemaining == maxGraceMoves -> ComboState.ACTIVE_STREAK
-            graceMovesRemaining == 1 -> ComboState.GRACE_WARNING
-            else -> ComboState.CRITICAL_LAST_MOVE
+            graceMovesRemaining >= maxGraceMoves -> ComboState.ACTIVE_STREAK
+            graceMovesRemaining <= 0 -> ComboState.CRITICAL_LAST_MOVE
+            else -> ComboState.GRACE_WARNING
         }
 
     fun onMoveCommitted(linesCleared: Int): ComboEvaluationResult {

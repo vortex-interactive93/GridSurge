@@ -4,7 +4,9 @@ import android.util.Log
 import com.example.gridsurge.game.replay.MatchReplayData
 import com.example.gridsurge.game.replay.ReplayMove
 import com.example.gridsurge.network.SupabaseClientProvider
+import io.github.jan.supabase.gotrue.auth
 import io.github.jan.supabase.postgrest.from
+import io.github.jan.supabase.postgrest.query.Order
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -72,6 +74,15 @@ object ClashReplayRepository {
             return@withContext false
         }
 
+        val activeAuthUserId = try {
+            SupabaseClientProvider.client.auth.currentSessionOrNull()?.user?.id
+        } catch (_: Exception) { null }
+
+        if (activeAuthUserId.isNullOrBlank()) {
+            Log.d(TAG, "No active authenticated session; skipping replay upload for Guest.")
+            return@withContext false
+        }
+
         try {
             val code = replayData.toReplayCode()
             val row = SupabaseReplayRow(
@@ -94,11 +105,19 @@ object ClashReplayRepository {
     /**
      * Fetches a random rival player's recorded replay from Supabase, or returns the built-in default ghost.
      */
-    suspend fun fetchRandomRivalReplay(): MatchReplayData = withContext(Dispatchers.IO) {
+    suspend fun fetchRandomRivalReplay(excludeCallsign: String? = null): MatchReplayData = withContext(Dispatchers.IO) {
         if (SupabaseClientProvider.isConfigured) {
             try {
                 val rows = SupabaseClientProvider.client.from(TABLE_NAME)
-                    .select()
+                    .select {
+                        if (!excludeCallsign.isNullOrBlank()) {
+                            filter {
+                                neq("callsign", excludeCallsign)
+                            }
+                        }
+                        order(column = "final_score", order = Order.DESCENDING)
+                        limit(25)
+                    }
                     .decodeList<SupabaseReplayRow>()
 
                 if (rows.isNotEmpty()) {

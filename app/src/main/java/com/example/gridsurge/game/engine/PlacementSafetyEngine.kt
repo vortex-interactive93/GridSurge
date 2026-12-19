@@ -71,6 +71,7 @@ object PlacementSafetyEngine {
         adventureGrid: Array<Array<GridCell>>?,
         hazardGrid: Array<Array<com.example.gridsurge.features.adventure.model.HazardCellState>>?
     ): Boolean {
+        if (shape.offsets.isEmpty()) return false
         for (offset in shape.offsets) {
             val tc = anchorCol + offset.x
             val tr = anchorRow + offset.y

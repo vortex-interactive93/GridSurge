@@ -1,7 +1,6 @@
 package com.example.gridsurge.career.model
 
 import androidx.compose.ui.graphics.Color
-import com.example.gridsurge.ui.Screen
 
 enum class OperativeClearance(
     val level: Int,
@@ -30,13 +29,6 @@ data class OperativeDossierState(
     val combatEfficiencyGrade: String = "UNRANKED"
 )
 
-data class CascadeAnimationState(
-    val isHeaderReady: Boolean = false,
-    val isIdCardReady: Boolean = false,
-    val isTelemetryReady: Boolean = false,
-    val isDirectivesReady: Boolean = false
-)
-
 enum class DirectiveCategory(val title: String) {
     ALL("ALL"),
     COMBAT("COMBAT"),
@@ -44,19 +36,24 @@ enum class DirectiveCategory(val title: String) {
     MILESTONES("MILESTONES")
 }
 
-enum class MilestoneStatus {
-    IN_PROGRESS,
-    READY_TO_CLAIM,
-    CLAIMED
-}
+data class CareerDirectiveTier(
+    val tierLevel: Int,
+    val targetProgress: Int,
+    val rewardStars: Int
+)
 
-data class CareerDirective(
+data class TieredCareerDirective(
     val id: String,
     val title: String,
     val description: String,
     val category: DirectiveCategory,
     val currentProgress: Int,
-    val targetProgress: Int,
-    val rewardStars: Int,
-    val status: MilestoneStatus = MilestoneStatus.IN_PROGRESS
-)
+    val tiers: List<CareerDirectiveTier>
+) {
+    fun getActiveTier(claimedTierLevel: Int): CareerDirectiveTier {
+        val nextLevel = (claimedTierLevel + 1).coerceAtMost(tiers.size)
+        return tiers[nextLevel - 1]
+    }
+
+    fun isAllTiersClaimed(claimedTierLevel: Int): Boolean = claimedTierLevel >= tiers.size
+}

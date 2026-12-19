@@ -36,6 +36,7 @@ import com.example.gridsurge.operations.data.OperationsCatalog
 import com.example.gridsurge.operations.model.DailyOperationsState
 import com.example.gridsurge.operations.model.DirectiveStatus
 import com.example.gridsurge.ui.components.StarVaultPill
+import com.example.gridsurge.ui.modifiers.agslCyberBackdrop
 import com.example.gridsurge.ui.operations.components.DirectiveCard
 import com.example.gridsurge.ui.operations.components.OperationMilestoneTrack
 import com.example.gridsurge.ui.theme.ChakraPetchFontFamily
@@ -48,6 +49,7 @@ fun DailyMissionsScreen(
     onNavigateToStore: () -> Unit,
     profileManager: PlayerProfileManager,
     viewModel: DailyMissionsViewModel,
+    onDeployDirective: (com.example.gridsurge.ui.Screen) -> Unit = { onNavigateBack() },
     modifier: Modifier = Modifier
 ) {
     val coroutineScope = rememberCoroutineScope()
@@ -63,28 +65,21 @@ fun DailyMissionsScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFF040711))
+            .agslCyberBackdrop(
+                primaryColor = Color(0xFF00E5FF),
+                secondaryColor = Color(0xFF00FF88)
+            )
     ) {
-        // Perspective Tactical Background Grid
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            val lines = 14
-            for (i in 0..lines) {
-                val y = (h / lines) * i
-                drawLine(
-                    color = Color(0xFF00E5FF).copy(alpha = 0.03f),
-                    start = Offset(0f, y),
-                    end = Offset(w, y),
-                    strokeWidth = 1f
-                )
-            }
-        }
+
+        val topCutoutInset = WindowInsets.displayCutout.asPaddingValues().calculateTopPadding()
+        val topStatusInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+        val topSafeDrawingInset = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
+        val safeTopInset = maxOf(topCutoutInset, topStatusInset, topSafeDrawingInset, 32.dp) + 8.dp
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
+                .padding(top = safeTopInset + 6.dp)
                 .navigationBarsPadding()
                 .padding(horizontal = 14.dp)
         ) {
@@ -124,14 +119,20 @@ fun DailyMissionsScreen(
                     )
                 }
 
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.weight(1f).padding(horizontal = 4.dp)
+                ) {
                     Text(
                         text = "DAILY OPERATIONS",
                         color = Color.White,
                         fontSize = 15.sp,
                         fontFamily = OrbitronFontFamily,
                         fontWeight = FontWeight.Black,
-                        letterSpacing = 1.5.sp
+                        letterSpacing = 1.5.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                     )
                     Text(
                         text = "DIRECTIVES & MILESTONE REWARDS",
@@ -139,7 +140,10 @@ fun DailyMissionsScreen(
                         fontSize = 8.sp,
                         fontFamily = ChakraPetchFontFamily,
                         fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.sp
+                        letterSpacing = 1.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                     )
                 }
 
@@ -213,8 +217,10 @@ fun DailyMissionsScreen(
                     )
                 }
 
-                // Header Divider
+                // Header Divider + Batched Claim All Action
                 item {
+                    val readyDirectives = opsState.directives.filter { it.status == DirectiveStatus.READY_TO_CLAIM }
+                    val readyStarsTotal = readyDirectives.sumOf { it.rewardStars }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -228,12 +234,38 @@ fun DailyMissionsScreen(
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 1.2.sp
                         )
-                        Text(
-                            text = "${opsState.directives.count { it.status == DirectiveStatus.CLAIMED }}/${opsState.directives.size} COMPLETED",
-                            color = Color(0xFF556980),
-                            fontSize = 8.sp,
-                            fontFamily = ChakraPetchFontFamily
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (readyDirectives.size >= 2) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color(0xFFFFB300))
+                                        .clickable {
+                                            SfxManager.playSfx(SfxType.LEVEL_COMPLETE)
+                                            SfxManager.triggerHaptic(HapticType.MULTI_LINE_CLEAR)
+                                            viewModel.claimAllReadyOperations()
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                ) {
+                                    Text(
+                                        text = "CLAIM ALL (+$readyStarsTotal ★)",
+                                        color = Color(0xFF040810),
+                                        fontSize = 8.5.sp,
+                                        fontFamily = OrbitronFontFamily,
+                                        fontWeight = FontWeight.Black
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "${opsState.directives.count { it.status == DirectiveStatus.CLAIMED }}/${opsState.directives.size} DONE",
+                                color = Color(0xFF556980),
+                                fontSize = 8.sp,
+                                fontFamily = ChakraPetchFontFamily
+                            )
+                        }
                     }
                 }
 
@@ -243,7 +275,7 @@ fun DailyMissionsScreen(
                         directive = directive,
                         onDeploy = {
                             SfxManager.playSfx(SfxType.MODE_LOCK_IN)
-                            onNavigateBack()
+                            onDeployDirective(directive.targetScreen)
                         },
                         onClaim = {
                             SfxManager.playSfx(SfxType.UI_CONFIRM, overridePitch = 1.1f)

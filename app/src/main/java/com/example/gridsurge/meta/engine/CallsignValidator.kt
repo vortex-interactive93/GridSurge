@@ -3,8 +3,6 @@ package com.example.gridsurge.meta.engine
 import com.example.gridsurge.meta.model.CallsignValidationState
 import com.example.gridsurge.moderation.engine.ProfanityModerator
 import com.example.gridsurge.moderation.model.ModerationResult
-import com.example.gridsurge.network.SupabaseClientProvider
-import io.github.jan.supabase.postgrest.postgrest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -32,39 +30,14 @@ object CallsignValidator {
         // Run the 3-Tier Profanity & Impersonation Engine
         return when (val modCheck = ProfanityModerator.instance.inspectCallsign(trimmed)) {
             is ModerationResult.Blocked -> CallsignValidationState.Invalid(modCheck.localizedReason)
-            is ModerationResult.Allowed -> CallsignValidationState.Idle
+            is ModerationResult.Allowed -> CallsignValidationState.ValidAvailable
         }
     }
 
     /**
-     * Remote database check: Verifies if the lower-cased callsign is taken.
+     * Fast local validation (flexible callsigns with unique #GS-XXXX IDs).
      */
     suspend fun checkAvailabilityOnBackend(callsign: String): CallsignValidationState = withContext(Dispatchers.IO) {
-        val cleanCallsign = callsign.trim()
-        val localCheck = validateLocally(cleanCallsign)
-        if (localCheck is CallsignValidationState.Invalid) {
-            return@withContext localCheck
-        }
-
-        try {
-            if (SupabaseClientProvider.isConfigured) {
-                val count = SupabaseClientProvider.client.postgrest["profiles"]
-                    .select {
-                        filter {
-                            ilike("callsign", cleanCallsign)
-                        }
-                    }.decodeList<Map<String, Any>>().size
-
-                if (count > 0) {
-                    CallsignValidationState.Invalid("CALLSIGN TAKEN // SELECT ALTERNATIVE")
-                } else {
-                    CallsignValidationState.ValidAvailable
-                }
-            } else {
-                CallsignValidationState.ValidAvailable
-            }
-        } catch (e: Exception) {
-            CallsignValidationState.ValidAvailable
-        }
+        validateLocally(callsign)
     }
 }

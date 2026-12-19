@@ -4,6 +4,7 @@ import com.example.gridsurge.audio.SfxManager
 import com.example.gridsurge.audio.SfxType
 import com.example.gridsurge.game.glitch.GlitchPieceSpawner
 import com.example.gridsurge.game.glitch.GlitchEngine
+import com.example.gridsurge.game.glitch.GlitchTurnResult
 import com.example.gridsurge.core.ClearResult
 import com.example.gridsurge.core.GridEngine
 
@@ -16,7 +17,7 @@ class GlitchModeController(
 ) {
     val spawner = GlitchPieceSpawner()
 
-    fun processMove(result: ClearResult): Int {
+    fun processMove(result: ClearResult): GlitchTurnResult {
         val turnResult = glitchEngine.onTurnResolved(
             clearedRows = result.clearedRows,
             clearedCols = result.clearedCols,
@@ -43,6 +44,6 @@ class GlitchModeController(
                 engine.setGridValue(cx, cy, 9)
             }
         }
-        return turnResult.purgedCount
+        return turnResult
     }
 }

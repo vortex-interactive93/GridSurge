@@ -13,7 +13,21 @@ class FirewallJammerManager(
     context: Context,
     private val scope: CoroutineScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
 ) {
-    private val prefs: SharedPreferences = context.getSharedPreferences("grid_surge_monetization_vault", Context.MODE_PRIVATE)
+    companion object {
+        @Volatile
+        private var instance: FirewallJammerManager? = null
+
+        fun getInstance(context: Context): FirewallJammerManager {
+            return instance ?: synchronized(this) {
+                instance ?: FirewallJammerManager(context.applicationContext).also { instance = it }
+            }
+        }
+    }
+
+    private val prefs: SharedPreferences = context.applicationContext.getSharedPreferences(
+        "grid_surge_monetization_vault",
+        Context.MODE_PRIVATE
+    )
 
     private val KEY_JAMMER_EXPIRY = "jammer_expiry_epoch_ms"
     private val MAX_CAP_MS = 60 * 60 * 1000L      // 60 Minutes
@@ -22,6 +36,7 @@ class FirewallJammerManager(
     private val _jammerState = MutableStateFlow(FirewallJammerState())
     val jammerState: StateFlow<FirewallJammerState> = _jammerState.asStateFlow()
 
+    @Volatile
     private var isPermanentVip: Boolean = false
     private var tickerJob: Job? = null
 

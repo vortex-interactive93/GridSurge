@@ -36,6 +36,7 @@ enum class PackTier(
 
 data class StoreProduct(
     val id: String,
+    val playStoreSku: String = id,
     val title: String,
     val subtitle: String,
     val starAmount: Long,

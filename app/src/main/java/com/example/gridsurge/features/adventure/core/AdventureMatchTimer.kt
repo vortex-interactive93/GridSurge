@@ -21,8 +21,15 @@ class AdventureMatchTimer(
 
     /** Starts the timer from zero. */
     fun start() {
+        startFrom(0L)
+    }
+
+    /** Starts the timer pre-seeded at [initialSeconds]. */
+    fun startFrom(initialSeconds: Long) {
         stop()
-        accumulatedMillis = 0L
+        val clampedSec = initialSeconds.coerceAtLeast(0L)
+        accumulatedMillis = clampedSec * 1000L
+        onTick(formatTime(clampedSec), clampedSec)
         resume()
     }
 

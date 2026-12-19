@@ -17,6 +17,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
@@ -26,6 +27,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.gridsurge.audio.SfxManager
 import com.example.gridsurge.audio.SfxType
+import com.example.gridsurge.friends.model.CasualDuelRuleset
+import com.example.gridsurge.settings.SettingsManager
 import kotlin.math.roundToInt
 
 @Composable
@@ -33,11 +36,18 @@ fun BlitzClashVersusSplash(
     playerCard: OperatorCardData,
     rivalCard: OperatorCardData,
     countdownRemainingSec: Int,
+    isCasualDuel: Boolean = false,
+    casualRuleset: CasualDuelRuleset = CasualDuelRuleset.STANDARD,
+    h2hBannerText: String? = null,
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
+    val context = LocalContext.current
     val density = LocalDensity.current
     val screenWidthPx = with(density) { LocalConfiguration.current.screenWidthDp.dp.toPx() }
+    val isScreenShakeEnabled = remember(context) {
+        SettingsManager.getInstance(context).settingsState.value.isScreenShakeEnabled
+    }
 
     // Physical card offsets for collision
     val playerOffsetX = remember { Animatable(-screenWidthPx) }
@@ -75,8 +85,10 @@ fun BlitzClashVersusSplash(
                 HapticFeedbackConstants.KEYBOARD_TAP
             }
             view.performHapticFeedback(hapticConfirm)
-            screenShake.snapTo(16f)
-            screenShake.animateTo(0f, animationSpec = spring(stiffness = Spring.StiffnessHigh))
+            if (isScreenShakeEnabled) {
+                screenShake.snapTo(16f)
+                screenShake.animateTo(0f, animationSpec = spring(stiffness = Spring.StiffnessHigh))
+            }
 
             // 4. Rebound: Player pushes rival back and both lock into home position
             rivalOffsetX.animateTo(
@@ -129,19 +141,36 @@ fun BlitzClashVersusSplash(
                 modifier = Modifier.padding(top = 10.dp)
             ) {
                 Text(
-                    text = "TARGET ACQUIRED // 1V1 DUEL",
-                    color = Color(0xFF00E5FF),
+                    text = if (isCasualDuel) "FRIEND DUEL // ${casualRuleset.label} (UNRANKED)" else "TARGET ACQUIRED // 1V1 DUEL",
+                    color = if (isCasualDuel) Color(0xFFFFD600) else Color(0xFF00E5FF),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Black,
-                    letterSpacing = 2.sp
+                    letterSpacing = 1.4.sp
                 )
                 Text(
-                    text = "SYNCHRONIZING PRNG SEED & DOCKS",
-                    color = Color.DarkGray,
+                    text = if (isCasualDuel) casualRuleset.description.uppercase() else "SYNCHRONIZING PRNG SEED & DOCKS",
+                    color = if (isCasualDuel) Color(0xFF9EB5CF) else Color.DarkGray,
                     fontSize = 8.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 1.sp
                 )
+                if (isCasualDuel && !h2hBannerText.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Surface(
+                        color = Color(0x3300E5FF),
+                        border = BorderStroke(1.dp, Color(0xFF00E5FF)),
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(6.dp)
+                    ) {
+                        Text(
+                            text = h2hBannerText,
+                            color = Color(0xFF00E5FF),
+                            fontSize = 9.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Black,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                        )
+                    }
+                }
             }
 
             Spacer(modifier = Modifier.height(16.dp))

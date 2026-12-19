@@ -2,8 +2,11 @@ package com.example.gridsurge.features.adventure.rendering
 
 import android.content.Context
 import android.graphics.*
+import android.os.Build
+import androidx.core.graphics.withSave
 import com.example.gridsurge.R
 import com.example.gridsurge.features.adventure.model.SectorCoreType
+import com.example.gridsurge.game.render.shaders.CyberSkinShaders
 import kotlin.math.sin
 
 class SectorCoreTextureRenderer(
@@ -71,6 +74,13 @@ class SectorCoreTextureRenderer(
 
     private val crackPath = Path()
     private val tempCellRect = RectF()
+
+    // API 33+ AGSL Critical/Cracked Core Shader State (Zero Per-Frame Allocs)
+    private var criticalCoreShader: Any? = null
+    private val bitmapShaderCache = mutableMapOf<Bitmap, BitmapShader>()
+    private val shaderMatrix = Matrix()
+    private val shaderPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val localShaderRect = RectF()
 
     // Lookup Table for Numeric Strings 0..99 (Zero-Allocation Int Formatting)
     private val digitStringLut = Array(100) { it.toString() }
@@ -147,11 +157,6 @@ class SectorCoreTextureRenderer(
         val cx = rect.centerX()
         val cy = rect.centerY()
 
-        val saveCount = canvas.save()
-        canvas.translate(offsetX, offsetY)
-        canvas.scale(scale, scale, cx, cy)
-        canvas.drawBitmap(targetBitmap, null, rect, drawPaint)
-
         // Emissive Color Lookup
         val glowColor = when (coreType) {
             SectorCoreType.CHRONO_REACTOR_SEC1 -> if (isCracked) 0xFFFF1744.toInt() else 0xFF00E5FF.toInt()
@@ -159,6 +164,57 @@ class SectorCoreTextureRenderer(
             SectorCoreType.CRIMSON_CIPHER_SEC3 -> 0xFFFF1744.toInt()
             SectorCoreType.BIO_CONDUIT_SEC4 -> 0xFF00FF66.toInt()
             SectorCoreType.VOID_SINGULARITY_SEC5 -> 0xFF8A2BE2.toInt()
+        }
+
+        val saveCount = canvas.save()
+        canvas.translate(offsetX, offsetY)
+        canvas.scale(scale, scale, cx, cy)
+
+        var drewWithShader = false
+        if ((isCracked || isCritical) &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            canvas.isHardwareAccelerated &&
+            rect.width() > 1f &&
+            rect.height() > 1f
+        ) {
+            if (criticalCoreShader == null) {
+                criticalCoreShader = runCatching { RuntimeShader(CyberSkinShaders.SECTOR_CORE_CRITICAL_AGSL) }.getOrNull()
+            }
+            val shader = criticalCoreShader as? RuntimeShader
+            if (shader != null) {
+                val bmpShader = bitmapShaderCache.getOrPut(targetBitmap) {
+                    BitmapShader(targetBitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+                }
+                shaderMatrix.reset()
+                shaderMatrix.setScale(
+                    rect.width() / targetBitmap.width.toFloat().coerceAtLeast(1f),
+                    rect.height() / targetBitmap.height.toFloat().coerceAtLeast(1f)
+                )
+                bmpShader.setLocalMatrix(shaderMatrix)
+
+                val intensity = if (isMeltdown) 1.0f else if (isCritical) 0.85f else 0.55f
+                shader.setInputShader("uContent", bmpShader)
+                shader.setFloatUniform("uResolution", rect.width(), rect.height())
+                shader.setFloatUniform("uTime", (now % 62831L) / 1000f)
+                shader.setFloatUniform("uIntensity", intensity)
+                shader.setFloatUniform(
+                    "uGlowColor",
+                    Color.red(glowColor) / 255f,
+                    Color.green(glowColor) / 255f,
+                    Color.blue(glowColor) / 255f
+                )
+                shaderPaint.shader = shader
+                localShaderRect.set(0f, 0f, rect.width(), rect.height())
+                canvas.withSave {
+                    translate(rect.left, rect.top)
+                    drawRoundRect(localShaderRect, 6f * density, 6f * density, shaderPaint)
+                }
+                shaderPaint.shader = null
+                drewWithShader = true
+            }
+        }
+        if (!drewWithShader) {
+            canvas.drawBitmap(targetBitmap, null, rect, drawPaint)
         }
 
         val baseAlpha = if (isCracked || isCritical) 0.75f else 0.65f
@@ -188,7 +244,7 @@ class SectorCoreTextureRenderer(
         }
 
         // Countdown HUD Badge
-        if (coreType == SectorCoreType.SOLAR_CRUCIBLE_SEC2 && (turnsRemaining < 99 || isMeltdown)) {
+        if ((coreType == SectorCoreType.SOLAR_CRUCIBLE_SEC2 || coreType == SectorCoreType.CHRONO_REACTOR_SEC1) && (turnsRemaining in 1..98 || isMeltdown)) {
             val bSize = rect.width() * 0.42f
             val margin = rect.width() * 0.06f
             badgeBoundsRect.set(

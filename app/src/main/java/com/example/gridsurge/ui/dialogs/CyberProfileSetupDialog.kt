@@ -44,6 +44,8 @@ import com.example.gridsurge.ui.profile.CallsignInputModule
 import com.example.gridsurge.ui.theme.ChakraPetchFontFamily
 import com.example.gridsurge.ui.theme.OrbitronFontFamily
 import io.github.jan.supabase.gotrue.auth
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 enum class DossierEditMode {
@@ -91,23 +93,39 @@ fun CyberProfileSetupDialog(
     val unlockedTitles by profileManager.unlockedTitles.collectAsState()
     val starCurrency by profileManager.starCurrency.collectAsState()
     val highScore by profileManager.highScore.collectAsState()
+    val totalRuns by profileManager.totalRuns.collectAsState()
     val savedLinkedEmail by profileManager.linkedEmail.collectAsState()
+
+    val totalXp = (totalRuns * 50L + highScore / 50L)
+    val currentXp = totalXp % 500L
 
     var selectedAvatarId by remember { mutableStateOf(currentAvatarKey) }
     var selectedTitle by remember { mutableStateOf(activeTitle) }
     var tentativeCallsign by remember { mutableStateOf(currentCallsign) }
     var editMode by remember { mutableStateOf(DossierEditMode.VIEWING) }
 
-    val lastRenameTime = remember { System.currentTimeMillis() - 1000000L }
-    val renameCount = remember { if (currentCallsign.startsWith("OPERATIVE_") || currentCallsign.startsWith("AGENT_")) 0 else 1 }
+    val currentTerminalId by profileManager.terminalId.collectAsState()
+    val lastRenameTime by profileManager.lastCallsignChangeMs.collectAsState()
+    val renameCount by profileManager.callsignRenameCount.collectAsState()
 
-    val renamePolicy = remember(currentCallsign, starCurrency) {
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    val renamePolicy = remember(currentCallsign, starCurrency, lastRenameTime, renameCount, nowMs) {
         RenameEconomyEngine.evaluatePolicy(
             currentCallsign = currentCallsign,
             lastRenameTimestamp = lastRenameTime,
             totalRenameCount = renameCount,
             playerStarCurrency = starCurrency
         )
+    }
+
+    LaunchedEffect(lastRenameTime, renamePolicy.canRename) {
+        if (!renamePolicy.canRename) {
+            while (isActive) {
+                delay(1000L)
+                nowMs = System.currentTimeMillis()
+            }
+        }
     }
 
     val activeAvatar = CyberAvatarRegistry.getPresetById(selectedAvatarId)
@@ -176,7 +194,7 @@ fun CyberProfileSetupDialog(
             ) {
                 Column {
                     Text(
-                        text = if (isPvpRequiredNotice) "PVP COMBAT RECON" else "OPERATIVE DOSSIER // RECON",
+                        text = if (isPvpRequiredNotice) "PVP COMBAT RECON" else "OPERATIVE DOSSIER // PROFILE",
                         color = Color(0xFF00E5FF),
                         fontSize = 10.sp,
                         fontFamily = ChakraPetchFontFamily,
@@ -184,7 +202,7 @@ fun CyberProfileSetupDialog(
                         letterSpacing = 1.sp
                     )
                     Text(
-                        text = "TERMINAL ID #GS-${Math.abs(currentCallsign.hashCode() % 9000 + 1000)}",
+                        text = "TERMINAL ID $currentTerminalId",
                         color = Color(0xFF4C617F),
                         fontSize = 8.sp,
                         fontFamily = ChakraPetchFontFamily
@@ -388,7 +406,9 @@ fun CyberProfileSetupDialog(
                                         fontFamily = OrbitronFontFamily,
                                         fontWeight = FontWeight.Bold
                                     )
-                                    Text("🔒", fontSize = 10.sp)
+                                    if (!renamePolicy.canRename) {
+                                        Text("🔒", fontSize = 10.sp)
+                                    }
                                 }
                             }
 
@@ -431,6 +451,7 @@ fun CyberProfileSetupDialog(
                     ) {
                         CallsignInputModule(
                             initialCallsign = tentativeCallsign,
+                            terminalId = currentTerminalId,
                             onCallsignConfirmed = { confirmed ->
                                 tentativeCallsign = confirmed
                             }
@@ -539,13 +560,13 @@ fun CyberProfileSetupDialog(
                 ) {
                     DossierTelemetryStatCell(
                         label = "LIFETIME HIGH SCORE",
-                        value = "${telemetry.topScore} PTS",
+                        value = "${String.format(java.util.Locale.US, "%,d", telemetry.topScore)} PTS",
                         accentColor = Color(0xFFFFD700),
                         modifier = Modifier.weight(1f)
                     )
                     DossierTelemetryStatCell(
                         label = "STAR RESERVES",
-                        value = "${telemetry.starReserves} ⭐",
+                        value = "${String.format(java.util.Locale.US, "%,d", telemetry.starReserves)} ⭐",
                         accentColor = Color(0xFF00E5FF),
                         modifier = Modifier.weight(1f)
                     )
@@ -570,7 +591,7 @@ fun CyberProfileSetupDialog(
                 }
 
                 // Segmented Clearance Progress Track (Direct Calculation)
-                ClearanceProgressionMeter(stars = starCurrency)
+                ClearanceProgressionMeter(currentXp = currentXp, xpForNextLevel = 500L)
             }
 
             // Compact spacer: preserves natural separation without runaway stretching
@@ -651,15 +672,11 @@ fun CyberProfileSetupDialog(
  */
 @Composable
 private fun ClearanceProgressionMeter(
-    stars: Int,
+    currentXp: Long,
+    xpForNextLevel: Long = 500L,
     modifier: Modifier = Modifier
 ) {
-    val tierTarget = when {
-        stars < 100 -> 100
-        stars < 250 -> 250
-        else -> 500
-    }
-    val fraction = (stars.toFloat() / tierTarget).coerceIn(0f, 1f)
+    val fraction = (currentXp.toFloat() / xpForNextLevel.toFloat()).coerceIn(0f, 1f)
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -677,7 +694,7 @@ private fun ClearanceProgressionMeter(
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = "$stars / $tierTarget ⭐",
+                text = "$currentXp / $xpForNextLevel XP",
                 color = Color(0xFF00E5FF),
                 fontSize = 8.sp,
                 fontFamily = ChakraPetchFontFamily,

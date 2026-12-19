@@ -47,7 +47,7 @@ object SpecialBlockSolver {
                 )
             }
 
-            SpecialBlockType.QUANTUM_WARP_VORTEX, SpecialBlockType.NOVA_CORE_EXPLOSION -> {
+            SpecialBlockType.QUANTUM_WARP_VORTEX -> {
                 // Obliterates a 3x3 radial area centered on the anchor point
                 val radius = 1.5 // Radial distance logic
                 for (dy in -2..2) {
@@ -65,7 +65,37 @@ object SpecialBlockSolver {
                 }
                 SpecialClearingResult(
                     directClearedCellIndices = cellIndices,
-                    isVortexActive = shape.specialType == SpecialBlockType.QUANTUM_WARP_VORTEX,
+                    isVortexActive = true,
+                    vortexCenterCol = anchorCol,
+                    vortexCenterRow = anchorRow
+                )
+            }
+
+            SpecialBlockType.NOVA_CORE_EXPLOSION -> {
+                // 13-cell diamond starburst: 3x3 surrounding + 4 cardinal spikes 2 cells out
+                for (dy in -1..1) {
+                    for (dx in -1..1) {
+                        val c = anchorCol + dx
+                        val r = anchorRow + dy
+                        if (c in 0 until GRID_SIZE && r in 0 until GRID_SIZE) {
+                            cellIndices.add(r * GRID_SIZE + c)
+                        }
+                    }
+                }
+                val spikes = arrayOf(
+                    Pair(anchorCol, anchorRow - 2),
+                    Pair(anchorCol, anchorRow + 2),
+                    Pair(anchorCol - 2, anchorRow),
+                    Pair(anchorCol + 2, anchorRow)
+                )
+                for ((c, r) in spikes) {
+                    if (c in 0 until GRID_SIZE && r in 0 until GRID_SIZE) {
+                        cellIndices.add(r * GRID_SIZE + c)
+                    }
+                }
+                SpecialClearingResult(
+                    directClearedCellIndices = cellIndices,
+                    isVortexActive = false,
                     vortexCenterCol = anchorCol,
                     vortexCenterRow = anchorRow
                 )
@@ -74,8 +104,8 @@ object SpecialBlockSolver {
             SpecialBlockType.PRISM_LASER -> {
                 // Clears entire row and col of its anchor
                 SpecialClearingResult(
-                    affectedRowsMask = (1 shl anchorRow),
-                    affectedColsMask = (1 shl anchorCol)
+                    affectedRowsMask = if (anchorRow in 0 until GRID_SIZE) (1 shl anchorRow) else 0,
+                    affectedColsMask = if (anchorCol in 0 until GRID_SIZE) (1 shl anchorCol) else 0
                 )
             }
 

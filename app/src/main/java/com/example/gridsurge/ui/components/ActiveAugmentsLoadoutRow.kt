@@ -51,6 +51,7 @@ fun ActiveAugmentsLoadoutRow(
     ) {
         // Row of Chips (Default View)
         Row(
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -59,6 +60,7 @@ fun ActiveAugmentsLoadoutRow(
 
                 Row(
                     modifier = Modifier
+                        .weight(1f, fill = false)
                         .clip(RoundedCornerShape(12.dp))
                         .background(
                             brush = Brush.horizontalGradient(
@@ -82,7 +84,10 @@ fun ActiveAugmentsLoadoutRow(
                         color = Color.White,
                         fontSize = 10.sp,
                         fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }

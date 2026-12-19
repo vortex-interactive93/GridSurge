@@ -1,5 +1,7 @@
 package com.example.gridsurge.ui.glitch.components
 
+import android.graphics.RuntimeShader
+import android.os.Build
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -23,6 +25,8 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.gridsurge.audio.SfxManager
@@ -30,6 +34,9 @@ import com.example.gridsurge.audio.SfxType
 import com.example.gridsurge.game.glitch.model.GlitchVisorTelemetry
 import com.example.gridsurge.game.glitch.model.PurityThreatLevel
 import com.example.gridsurge.game.glitch.model.SpectrumAnalyzerState
+import com.example.gridsurge.game.render.shaders.CyberSkinShaders
+import com.example.gridsurge.ui.theme.ChakraPetchFontFamily
+import com.example.gridsurge.ui.theme.OrbitronFontFamily
 import java.util.Locale
 import kotlin.math.sin
 import kotlin.random.Random
@@ -41,7 +48,7 @@ fun TacticalGlitchVisor(
     modifier: Modifier = Modifier
 ) {
     val purityClamped = telemetry.systemPurity.coerceIn(0f, 1f)
-    val isCritical = purityClamped <= 0.30f || telemetry.isCritical
+    val isCritical = purityClamped <= 0.25f || telemetry.isCritical
 
     val infiniteTransition = rememberInfiniteTransition(label = "visorLoop")
 
@@ -79,16 +86,41 @@ fun TacticalGlitchVisor(
         ),
         label = "sheenPass"
     )
+    val barTimeSec by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 62.8318f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(10000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "purityBarTime"
+    )
+    val purityShader = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching { RuntimeShader(CyberSkinShaders.GLITCH_PURITY_BAR_AGSL) }.getOrNull()
+        } else null
+    }
+    val purityShaderBrush = remember(purityShader) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && purityShader != null) {
+            ShaderBrush(purityShader)
+        } else null
+    }
 
     val threatColor = when {
         purityClamped > 0.60f -> Color(0xFF00FF66) // Nominal Emerald
-        purityClamped > 0.30f -> Color(0xFFFFD600) // Caution Amber
+        purityClamped > 0.25f -> Color(0xFFFFD600) // Caution Amber
         else -> Color(0xFFFF0055)                           // Critical Crimson
     }
+
+    val topCutoutInset = WindowInsets.displayCutout.asPaddingValues().calculateTopPadding()
+    val topStatusInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val topSafeDrawingInset = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
+    val safeTopInset = maxOf(topCutoutInset, topStatusInset, topSafeDrawingInset, 28.dp)
 
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .padding(top = safeTopInset + 4.dp)
             .padding(horizontal = 12.dp, vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
@@ -162,6 +194,7 @@ fun TacticalGlitchVisor(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(
+                            modifier = Modifier.weight(1f),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
@@ -173,29 +206,36 @@ fun TacticalGlitchVisor(
                             )
                             Text(
                                 text = when {
-                                    purityClamped <= 0.30f -> "CONTAINMENT FAILURE"
+                                    purityClamped <= 0.25f -> "MELTDOWN IMMINENT // PURGE NOW"
                                     purityClamped <= 0.60f -> "VOLTAGE LEAKAGE"
                                     else -> "SYSTEM INTEGRITY // NOMINAL"
                                 },
                                 color = threatColor.copy(alpha = alertPulse),
                                 fontSize = 8.sp,
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = ChakraPetchFontFamily,
                                 fontWeight = FontWeight.Black,
-                                letterSpacing = 1.sp
+                                letterSpacing = 0.8.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
                             )
                         }
 
-                        // FIXED: Dynamically reflects true purity float
+                        // Dynamically reflects true purity float
                         Text(
                             text = "${(purityClamped * 100).toInt()}%",
                             color = if (isCritical) threatColor else Color.White,
                             fontSize = 11.sp,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Black
+                            fontFamily = OrbitronFontFamily,
+                            fontWeight = FontWeight.Black,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(start = 6.dp)
                         )
                     }
 
-                    // 24-Segment LED Array
+                    // 24-Segment LED Array with AGSL Reactor Flow on API 33+
                     Canvas(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -205,17 +245,40 @@ fun TacticalGlitchVisor(
                         val gap = 2.dp.toPx()
                         val segWidth = (size.width - (gap * (totalSegments - 1))) / totalSegments
                         val litCount = (purityClamped * totalSegments).toInt()
+                        val activeBrush = if (
+                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            purityShader != null &&
+                            purityShaderBrush != null &&
+                            size.width > 1f &&
+                            size.height > 1f
+                        ) {
+                            purityShader.setFloatUniform("uResolution", size.width, size.height)
+                            purityShader.setFloatUniform("uTime", barTimeSec)
+                            purityShader.setFloatUniform("uColor", threatColor.red, threatColor.green, threatColor.blue)
+                            purityShader.setFloatUniform("uCritical", if (isCritical) 1f else 0f)
+                            purityShaderBrush
+                        } else null
 
                         for (i in 0 until totalSegments) {
                             val x = i * (segWidth + gap)
                             val isLit = i < litCount
 
-                            drawRoundRect(
-                                color = if (isLit) threatColor.copy(alpha = alertPulse) else Color(0xFF0A111C),
-                                topLeft = Offset(x, 0f),
-                                size = Size(segWidth, size.height),
-                                cornerRadius = CornerRadius(1.5.dp.toPx(), 1.5.dp.toPx())
-                            )
+                            if (isLit && activeBrush != null) {
+                                drawRoundRect(
+                                    brush = activeBrush,
+                                    topLeft = Offset(x, 0f),
+                                    size = Size(segWidth, size.height),
+                                    cornerRadius = CornerRadius(1.5.dp.toPx(), 1.5.dp.toPx()),
+                                    alpha = alertPulse
+                                )
+                            } else {
+                                drawRoundRect(
+                                    color = if (isLit) threatColor.copy(alpha = alertPulse) else Color(0xFF0A111C),
+                                    topLeft = Offset(x, 0f),
+                                    size = Size(segWidth, size.height),
+                                    cornerRadius = CornerRadius(1.5.dp.toPx(), 1.5.dp.toPx())
+                                )
+                            }
 
                             if (!isLit) {
                                 drawRoundRect(
@@ -248,29 +311,33 @@ fun TacticalGlitchVisor(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(34.dp)
+                .heightIn(min = 34.dp)
                 .clip(RoundedCornerShape(6.dp))
                 .background(Color(0xBB040710))
                 .border(0.8.dp, Color(0xFF142236), RoundedCornerShape(6.dp))
-                .padding(horizontal = 8.dp, vertical = 2.dp)
+                .padding(horizontal = 8.dp, vertical = 4.dp)
         ) {
             Row(
-                modifier = Modifier.fillMaxSize(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "SEED 2026-09-10 • WAVE 0${telemetry.activeWave}",
-                    color = Color(0xFF556980),
+                    text = "W0${telemetry.activeWave} • ${telemetry.activeMutator.displayName}",
+                    color = Color(telemetry.activeMutator.colorInt),
                     fontSize = 8.sp,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold
+                    fontFamily = ChakraPetchFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
 
                 // High-Speed Live Audio-Reactive Spectrum Wave
                 Canvas(
                     modifier = Modifier
-                        .width(130.dp)
+                        .weight(0.85f)
                         .height(22.dp)
                 ) {
                     val w = size.width
@@ -309,12 +376,24 @@ fun TacticalGlitchVisor(
                     )
                 }
 
+                val topTarget = telemetry.topDailyScore
+                val isNewCrown = topTarget != null && telemetry.score > topTarget
+                val rightTargetText = when {
+                    isNewCrown -> "★ NEW #1 RECORD!"
+                    topTarget != null -> "TARGET #1: ${String.format(Locale.US, "%,d", topTarget)}"
+                    else -> "EQUAL SEED // #1 OPEN"
+                }
                 Text(
-                    text = "ANOMALY SEED // EQUAL",
-                    color = Color(0xFF00E5FF),
+                    text = rightTargetText,
+                    color = if (isNewCrown) Color(0xFFFFD600) else Color(0xFF00E5FF),
                     fontSize = 8.sp,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold
+                    fontFamily = if (isNewCrown) OrbitronFontFamily else ChakraPetchFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.End,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
             }
         }
@@ -333,22 +412,28 @@ private fun RecessedDataModule(
             .clip(RoundedCornerShape(6.dp))
             .background(Color(0xCC09101D))
             .border(0.8.dp, Color(0xFF17263C), RoundedCornerShape(6.dp))
-            .padding(horizontal = 8.dp, vertical = 4.dp)
+            .padding(horizontal = 6.dp, vertical = 4.dp)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(
                 text = label,
-                color = Color(0xFF556980),
+                color = Color(0xFF7D95AA),
                 fontSize = 7.5.sp,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Bold
+                fontFamily = ChakraPetchFontFamily,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = value,
                 color = accentColor,
-                fontSize = 13.sp,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Black
+                fontSize = 12.sp,
+                fontFamily = OrbitronFontFamily,
+                fontWeight = FontWeight.Black,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

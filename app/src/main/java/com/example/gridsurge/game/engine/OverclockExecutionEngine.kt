@@ -15,7 +15,9 @@ data class OverclockActionPayload(
     val kineticHitCoreCoords: List<Pair<Int, Int>> = emptyList(),
     val pointsAwarded: Long = 0L,
     val tilesSynthesized: Int = 0
-)
+) {
+    val bonusLinesCleared: Int get() = secondaryLaserRows.size + secondaryLaserCols.size
+}
 
 object OverclockExecutionEngine {
 

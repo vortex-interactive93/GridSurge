@@ -62,7 +62,7 @@ data class PauseTerminalState(
 
 data class PauseMissionTelemetry(
     val gameModeTitle: String = "DAILY GLITCH",
-    val sectorOrSeedTag: String = "SEED // 2026-09-10",
+    val sectorOrSeedTag: String = "SEED // ${com.example.gridsurge.game.glitch.model.DailySeedMetadata.currentUtc().dateKey}",
     val directive: String = "Purge 35 Anomaly Catalysts before System Purity reaches 0%",
     val currentScore: Long = 99880L,
     val timeElapsedFormatted: String = "01:12",

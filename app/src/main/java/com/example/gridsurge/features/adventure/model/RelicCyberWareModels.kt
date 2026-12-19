@@ -36,12 +36,12 @@ enum class RelicAbilityType(
         iconRes = R.drawable.skin_catalyst_cross_block
     ),
     WARP_INJECTION(
-        title = "WARP INJECTOR",
-        calloutText = "QUANTUM WARP INJECTED",
+        title = "ABYSSAL NOVA",
+        calloutText = "CIPHER BREACH // 13-CELL NOVA",
         requiredEnergyPoints = 140,
         unlockedAfterSector = 3,
         colorHex = 0xFFFF0055,
-        iconRes = R.drawable.sector_3_block_no_lock
+        iconRes = R.drawable.skin_catalyst_supernova_block
     ),
     SLAG_TRANSMUTATION(
         title = "BIO TRANSMUTATION",

@@ -21,7 +21,7 @@ object Sector03Pack : BaseSectorPack(
             stageId = StageId(3, 1),
             blueprint = StageBlueprint(
                 stageName = "CIPHER CALIBRATION",
-                directive = "Sustain a 2x Surge Streak to unlock and purge the off-center Crimson Cipher.",
+                directive = "Chain a 2x Combo or Dual Clear to decrypt Crimson Ciphers before purging them.",
                 objective = AdventureStageObjective(
                     type = ObjectiveType.INFECTED_PURGE,
                     title = "1 CRIMSON CIPHER PURGED",
@@ -42,7 +42,7 @@ object Sector03Pack : BaseSectorPack(
                 masteryFeat = MasteryFeatSpec(
                     featType = MasteryFeatType.MIN_COMBO_STREAK,
                     targetValue = 2,
-                    description = "Sustain a 2x Surge Streak to unlock Cipher"
+                    description = "Chain a 2x Combo or Dual Clear to decrypt Cipher"
                 )
             )
         ),
@@ -65,12 +65,12 @@ object Sector03Pack : BaseSectorPack(
                 targetScore1Star = 1800,
                 targetScore2Star = 3200,
                 targetScore3Star = 5000,
-                moveBudgetStar2 = 14,
+                moveBudgetStar2 = 16,
                 timeLimitSecStar2 = 50,
                 masteryFeat = MasteryFeatSpec(
                     featType = MasteryFeatType.MIN_COMBO_STREAK,
                     targetValue = 2,
-                    description = "Sustain a 2x Surge Streak"
+                    description = "Chain a 2x Combo or Dual Clear"
                 )
             )
         ),
@@ -79,7 +79,7 @@ object Sector03Pack : BaseSectorPack(
             stageId = StageId(3, 3),
             blueprint = StageBlueprint(
                 stageName = "SURGE DECRYPTION",
-                directive = "Unlock and purge 2 Crimson Ciphers in an offset layout.",
+                directive = "Chain a 2x Combo or Dual Clear to decrypt and purge 2 offset Crimson Ciphers.",
                 objective = AdventureStageObjective(
                     type = ObjectiveType.INFECTED_PURGE,
                     title = "2 CRIMSON CIPHERS PURGED",
@@ -96,7 +96,7 @@ object Sector03Pack : BaseSectorPack(
                 targetScore1Star = 2200,
                 targetScore2Star = 4200,
                 targetScore3Star = 6500,
-                moveBudgetStar2 = 16,
+                moveBudgetStar2 = 18,
                 timeLimitSecStar2 = 55,
                 masteryFeat = MasteryFeatSpec(
                     featType = MasteryFeatType.MULTI_LINE_CLEAR,

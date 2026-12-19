@@ -18,6 +18,14 @@ data class ReplayMove(
     val comboStreak: Int
 )
 
+data class BestTurnSummary(
+    val turnIndex: Int,
+    val timestampMs: Long,
+    val pointsScored: Long,
+    val linesCleared: Int,
+    val comboStreak: Int
+)
+
 data class MatchReplayData(
     val matchId: String,
     val matchSeed: Long,
@@ -27,8 +35,54 @@ data class MatchReplayData(
     val finalRivalScore: Long,
     val isVictory: Boolean,
     val playerMoves: List<ReplayMove>,
-    val rivalMoves: List<ReplayMove>
+    val rivalMoves: List<ReplayMove>,
+    val bestTurnIndex: Int = -1,
+    val bestTurnPoints: Long = 0L,
+    val bestTurnLines: Int = 0,
+    val bestTurnCombo: Int = 1
 ) {
+    /**
+     * Resolves the highest-scoring turn, computing dynamically for legacy/deserialized payloads.
+     */
+    fun resolveBestTurn(): BestTurnSummary? {
+        if (playerMoves.isEmpty()) return null
+        if (bestTurnIndex in playerMoves.indices && bestTurnPoints > 0L) {
+            val move = playerMoves[bestTurnIndex]
+            return BestTurnSummary(
+                turnIndex = bestTurnIndex,
+                timestampMs = move.timestampMs,
+                pointsScored = bestTurnPoints,
+                linesCleared = bestTurnLines.coerceAtLeast(move.linesCleared),
+                comboStreak = bestTurnCombo.coerceAtLeast(move.comboStreak)
+            )
+        }
+        var prevScore = 0L
+        var bestIdx = 0
+        var bestPts = -1L
+        var bestLines = 0
+        var bestCombo = 1
+        playerMoves.forEachIndexed { idx, move ->
+            val delta = (move.scoreAfterMove - prevScore).coerceAtLeast(0L)
+            prevScore = move.scoreAfterMove
+            val better = delta > bestPts ||
+                (delta == bestPts && (move.linesCleared > bestLines ||
+                    (move.linesCleared == bestLines && move.comboStreak > bestCombo)))
+            if (better) {
+                bestIdx = idx
+                bestPts = delta
+                bestLines = move.linesCleared
+                bestCombo = move.comboStreak
+            }
+        }
+        val chosen = playerMoves[bestIdx]
+        return BestTurnSummary(
+            turnIndex = bestIdx,
+            timestampMs = chosen.timestampMs,
+            pointsScored = bestPts.coerceAtLeast(0L),
+            linesCleared = chosen.linesCleared,
+            comboStreak = chosen.comboStreak
+        )
+    }
     /**
      * Serializes telemetry into a compressed Base64 string for 1-tap deep links or clipboard sharing (~1.5 KB).
      */
@@ -182,13 +236,18 @@ object MatchTelemetryRecorder {
 
     private val playerMoveBuffer = mutableListOf<ReplayMove>()
     private val rivalMoveBuffer = mutableListOf<ReplayMove>()
+    private var lastRecordedPlayerScore: Long = 0L
+    private var trackedBestTurnIndex: Int = -1
+    private var trackedBestTurnPoints: Long = 0L
+    private var trackedBestTurnLines: Int = 0
+    private var trackedBestTurnCombo: Int = 1
 
     /**
      * Initializes match recording buffer in RAM.
      */
     fun startSession(matchSeed: Long, gameMode: String = "BLITZ_CLASH") {
         reset()
-        activeMatchId = UUID.randomUUID().toString().substring(0, 8).uppercase()
+        activeMatchId = UUID.randomUUID().toString()
         activeMatchSeed = matchSeed
         activeMode = gameMode
         matchStartTimeMs = System.currentTimeMillis()
@@ -210,7 +269,22 @@ object MatchTelemetryRecorder {
         comboStreak: Int
     ) {
         if (!isRecording) return
-        val offsetMs = System.currentTimeMillis() - matchStartTimeMs
+        val offsetMs = (System.currentTimeMillis() - matchStartTimeMs).coerceAtLeast(0L)
+        val turnIndex = playerMoveBuffer.size
+        val turnPoints = (scoreAfterMove - lastRecordedPlayerScore).coerceAtLeast(0L)
+        lastRecordedPlayerScore = maxOf(lastRecordedPlayerScore, scoreAfterMove)
+
+        val isBetterTurn = trackedBestTurnIndex < 0 ||
+            turnPoints > trackedBestTurnPoints ||
+            (turnPoints == trackedBestTurnPoints && (linesCleared > trackedBestTurnLines ||
+                (linesCleared == trackedBestTurnLines && comboStreak > trackedBestTurnCombo)))
+        if (isBetterTurn) {
+            trackedBestTurnIndex = turnIndex
+            trackedBestTurnPoints = turnPoints
+            trackedBestTurnLines = linesCleared
+            trackedBestTurnCombo = comboStreak
+        }
+
         playerMoveBuffer.add(
             ReplayMove(
                 timestampMs = offsetMs,
@@ -242,7 +316,7 @@ object MatchTelemetryRecorder {
         comboStreak: Int
     ) {
         if (!isRecording) return
-        val offsetMs = System.currentTimeMillis() - matchStartTimeMs
+        val offsetMs = (System.currentTimeMillis() - matchStartTimeMs).coerceAtLeast(0L)
         rivalMoveBuffer.add(
             ReplayMove(
                 timestampMs = offsetMs,
@@ -260,6 +334,40 @@ object MatchTelemetryRecorder {
     }
 
     /**
+     * Captures a non-destructive snapshot of the active recording session for post-match highlight playback.
+     */
+    fun snapshotCurrentSession(
+        finalPlayerScore: Long,
+        finalRivalScore: Long = 0L,
+        matchDurationSec: Int = 0
+    ): MatchReplayData? {
+        if (playerMoveBuffer.isEmpty()) return null
+        val maxMoveMs = maxOf(
+            playerMoveBuffer.lastOrNull()?.timestampMs ?: 0L,
+            rivalMoveBuffer.lastOrNull()?.timestampMs ?: 0L
+        )
+        val elapsedSec = if (matchStartTimeMs > 0L) {
+            ((System.currentTimeMillis() - matchStartTimeMs) / 1000L).toInt().coerceAtLeast(1)
+        } else 1
+        val derivedSec = maxOf(matchDurationSec, ((maxMoveMs + 1200L) / 1000L).toInt(), elapsedSec).coerceAtLeast(1)
+        return MatchReplayData(
+            matchId = activeMatchId.ifBlank { UUID.randomUUID().toString() },
+            matchSeed = activeMatchSeed,
+            gameMode = activeMode,
+            matchDurationSec = derivedSec,
+            finalPlayerScore = finalPlayerScore,
+            finalRivalScore = finalRivalScore,
+            isVictory = finalPlayerScore >= finalRivalScore,
+            playerMoves = playerMoveBuffer.toList(),
+            rivalMoves = rivalMoveBuffer.toList(),
+            bestTurnIndex = trackedBestTurnIndex,
+            bestTurnPoints = trackedBestTurnPoints,
+            bestTurnLines = trackedBestTurnLines,
+            bestTurnCombo = trackedBestTurnCombo
+        )
+    }
+
+    /**
      * Finalizes match recording and generates a frozen MatchReplayData payload.
      */
     fun finishSession(
@@ -269,17 +377,26 @@ object MatchTelemetryRecorder {
     ): MatchReplayData {
         isRecording = false
         val isVictory = finalPlayerScore >= finalRivalScore
+        val maxMoveMs = maxOf(
+            playerMoveBuffer.lastOrNull()?.timestampMs ?: 0L,
+            rivalMoveBuffer.lastOrNull()?.timestampMs ?: 0L
+        )
+        val safeDurationSec = maxOf(matchDurationSec, ((maxMoveMs + 1200L) / 1000L).toInt()).coerceAtLeast(1)
 
         return MatchReplayData(
             matchId = activeMatchId,
             matchSeed = activeMatchSeed,
             gameMode = activeMode,
-            matchDurationSec = matchDurationSec,
+            matchDurationSec = safeDurationSec,
             finalPlayerScore = finalPlayerScore,
             finalRivalScore = finalRivalScore,
             isVictory = isVictory,
             playerMoves = playerMoveBuffer.toList(),
-            rivalMoves = rivalMoveBuffer.toList()
+            rivalMoves = rivalMoveBuffer.toList(),
+            bestTurnIndex = trackedBestTurnIndex,
+            bestTurnPoints = trackedBestTurnPoints,
+            bestTurnLines = trackedBestTurnLines,
+            bestTurnCombo = trackedBestTurnCombo
         )
     }
 
@@ -292,5 +409,10 @@ object MatchTelemetryRecorder {
         rivalMoveBuffer.clear()
         matchStartTimeMs = 0L
         activeMatchSeed = 0L
+        lastRecordedPlayerScore = 0L
+        trackedBestTurnIndex = -1
+        trackedBestTurnPoints = 0L
+        trackedBestTurnLines = 0
+        trackedBestTurnCombo = 1
     }
 }

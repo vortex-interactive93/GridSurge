@@ -27,7 +27,7 @@ object OperationsCatalog {
         OperationDirective(
             id = "dir_fever_surge",
             title = "OVERDRIVE VELOCITY",
-            description = "Trigger maximum 2.0x Fever Surge state 3 times.",
+            description = "Trigger maximum 3.0x Fever Overdrive state 3 times.",
             difficulty = DirectiveDifficulty.TACTICAL,
             currentProgress = 0,
             targetProgress = 3,

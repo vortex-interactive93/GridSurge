@@ -2,14 +2,19 @@ package com.example.gridsurge.game.render
 
 import android.content.Context
 import android.graphics.*
+import android.os.Build
 import android.util.Log
 import androidx.annotation.DrawableRes
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.withSave
 import com.example.gridsurge.R
 import com.example.gridsurge.game.model.SpecialBlockType
 import com.example.gridsurge.game.model.CoreKind
 import com.example.gridsurge.game.model.CoreIntegrity
+import com.example.gridsurge.game.render.shaders.CyberSkinShaders
 import com.example.gridsurge.theme.ThemeNormalizer
+import kotlin.math.cos
+import kotlin.math.sin
 
 class BlockTextureCache(private val context: Context) {
 
@@ -45,9 +50,28 @@ class BlockTextureCache(private val context: Context) {
     private var scaledInfectedDock: Bitmap? = null
     var scaledStasisJammerBoard: Bitmap? = null
     var scaledStasisJammerDock: Bitmap? = null
+    private var scaledPulseNodeBoard: Bitmap? = null
 
     // Augment Icon Cache
     private val augmentIconCache = mutableMapOf<Int, Bitmap>()
+
+    // AGSL Runtime Shaders for API 33+
+    private var singularityRuntimeShader: Any? = null
+    private var supernovaRuntimeShader: Any? = null
+    private var tesseractRuntimeShader: Any? = null
+    private var pulseNodeRuntimeShader: Any? = null
+    private var relicWarpRuntimeShader: Any? = null
+    private var relicSolarRuntimeShader: Any? = null
+    private var relicNovaRuntimeShader: Any? = null
+    private val bitmapShaderCache = java.util.IdentityHashMap<Bitmap, BitmapShader>()
+    private val shaderPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val tempMatrix = Matrix()
+    private val tempLocalRect = RectF()
+    private val tempMatrixCellRect = RectF()
+    private val relicFallbackRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 2f * density
+    }
 
     // Booster Icons & Emitter Pods
     var icEmpStrike: Bitmap? = null
@@ -112,12 +136,14 @@ class BlockTextureCache(private val context: Context) {
         safeDecode(ThemeNormalizer.VOID, R.drawable.skin_voidborn_purple)
         safeDecode(ThemeNormalizer.HYPERCUBE, R.drawable.skin_hypercube_prism_cyan)
         safeDecode(ThemeNormalizer.QUANTUM, R.drawable.skin_quantum_matrix_cyan)
+        safeDecode(ThemeNormalizer.SINGULARITY, R.drawable.skin_singularity_horizon)
+        safeDecode(ThemeNormalizer.SUPERNOVA, R.drawable.skin_supernova_plasma)
+        safeDecode(ThemeNormalizer.TESSERACT, R.drawable.skin_quantum_tesseract)
 
         // Custom 3D Hypercube Color Variants
         safeDecode("hypercube_yellow", R.drawable.skin_hypercube_prism_yellow)
         safeDecode("hypercube_orange", R.drawable.skin_hypercube_prism_orange)
         safeDecodeVariant("hypercube_green", "skin_hypercube_prism_green", R.drawable.skin_hypercube_prism_cyan)
-        safeDecodeVariant("hypercube_green", "skin_hypercube_prism_greebn", R.drawable.skin_hypercube_prism_cyan)
         safeDecode("hypercube_purple", R.drawable.skin_hypercube_prism_purple)
         safeDecode("hypercube_red", R.drawable.skin_hypercube_prism_red)
         safeDecode("hypercube_blue", R.drawable.skin_hypercube_prism_blue)
@@ -208,21 +234,63 @@ class BlockTextureCache(private val context: Context) {
         }
     }
 
+    private fun progressiveDownscale(raw: Bitmap, targetWidth: Int, targetHeight: Int): Bitmap {
+        val w = targetWidth.coerceAtLeast(1)
+        val h = targetHeight.coerceAtLeast(1)
+        if (raw.width <= w * 2 && raw.height <= h * 2) {
+            return Bitmap.createScaledBitmap(raw, w, h, true).also {
+                it.setHasMipMap(true)
+            }
+        }
+        var current = raw
+        var curW = raw.width
+        var curH = raw.height
+        while (curW / 2 > w && curH / 2 > h) {
+            val nextW = (curW / 2).coerceAtLeast(w)
+            val nextH = (curH / 2).coerceAtLeast(h)
+            val next = Bitmap.createScaledBitmap(current, nextW, nextH, true)
+            if (current !== raw && !current.isRecycled) {
+                current.recycle()
+            }
+            current = next
+            curW = nextW
+            curH = nextH
+        }
+        val finalBmp = if (curW == w && curH == h) {
+            current
+        } else {
+            Bitmap.createScaledBitmap(current, w, h, true).also {
+                if (current !== raw && !current.isRecycled) {
+                    current.recycle()
+                }
+            }
+        }
+        finalBmp.setHasMipMap(true)
+        return finalBmp
+    }
+
     fun refreshCache(cellSizePx: Int, themeKey: String) {
         if (cellSizePx <= 0) return
+        if (rawSkinMap.isEmpty()) {
+            loadRawBitmaps()
+            loadBoosterIcons()
+        }
         if (currentBoardCellPx == cellSizePx && scaledBoardCache.isNotEmpty()) return
 
         currentBoardCellPx = cellSizePx
-        currentDockCellPx = (cellSizePx * 0.58f).toInt()
-        
+        currentDockCellPx = (cellSizePx * 0.58f).toInt().coerceAtLeast(1)
+
+        bitmapShaderCache.clear()
         scaledBoardCache.values.forEach { if (!it.isRecycled) it.recycle() }
         scaledDockCache.values.forEach { if (!it.isRecycled) it.recycle() }
         scaledBoardCache.clear()
         scaledDockCache.clear()
 
         rawSkinMap.forEach { (key, raw) ->
-            scaledBoardCache[key] = Bitmap.createScaledBitmap(raw, currentBoardCellPx, currentBoardCellPx, true)
-            scaledDockCache[key] = Bitmap.createScaledBitmap(raw, currentDockCellPx, currentDockCellPx, true)
+            if (!raw.isRecycled) {
+                scaledBoardCache[key] = progressiveDownscale(raw, currentBoardCellPx, currentBoardCellPx)
+                scaledDockCache[key] = progressiveDownscale(raw, currentDockCellPx, currentDockCellPx)
+            }
         }
 
         // Pre-scale special/relic assets
@@ -230,8 +298,8 @@ class BlockTextureCache(private val context: Context) {
         fun loadAndScale(resId: Int, size: Int): Bitmap? {
             return try {
                 BitmapFactory.decodeResource(context.resources, resId, options)?.let {
-                    val scaled = Bitmap.createScaledBitmap(it, size, size, true)
-                    if (scaled != it) it.recycle()
+                    val scaled = progressiveDownscale(it, size, size)
+                    if (scaled !== it && !it.isRecycled) it.recycle()
                     scaled
                 }
             } catch (_: Exception) { null }
@@ -239,6 +307,7 @@ class BlockTextureCache(private val context: Context) {
 
         scaledCatalystBoard?.recycle()
         scaledWarpBoard?.recycle()
+        scaledNovaCoreBoard?.recycle()
         scaledCircuitBoard?.recycle()
         scaledRelic1?.recycle()
         scaledRelic2?.recycle()
@@ -249,10 +318,12 @@ class BlockTextureCache(private val context: Context) {
         scaledCoreIntactBoard?.recycle()
         scaledCoreCrackedBoard?.recycle()
         scaledInfectedBoard?.recycle()
+        scaledStasisJammerBoard?.recycle()
+        scaledPulseNodeBoard?.recycle()
 
         scaledCatalystBoard = loadAndScale(R.drawable.skin_catalyst_cross_block, currentBoardCellPx)
         scaledWarpBoard = loadAndScale(R.drawable.skin_warp_block, currentBoardCellPx)
-        scaledNovaCoreBoard = loadAndScale(R.drawable.hud_nova_core_supercharged, currentBoardCellPx)
+        scaledNovaCoreBoard = loadAndScale(R.drawable.skin_catalyst_supernova_block, currentBoardCellPx)
         scaledCircuitBoard = loadAndScale(R.drawable.overlay_circuit_rim, currentBoardCellPx)
         scaledRelic1 = loadAndScale(R.drawable.relic_sec01_frag_0, currentBoardCellPx)
         scaledRelic2 = loadAndScale(R.drawable.relic_sec02_frag_0, currentBoardCellPx)
@@ -264,6 +335,7 @@ class BlockTextureCache(private val context: Context) {
         scaledCoreCrackedBoard = loadAndScale(R.drawable.skin_core_cracked, currentBoardCellPx)
         scaledInfectedBoard = loadAndScale(R.drawable.skin_infected_block, currentBoardCellPx)
         scaledStasisJammerBoard = loadAndScale(R.drawable.stasis_jammer, currentBoardCellPx)
+        scaledPulseNodeBoard = loadAndScale(R.drawable.skin_pulse_node, currentBoardCellPx)
 
         scaledCatalystDock?.recycle()
         scaledWarpDock?.recycle()
@@ -324,25 +396,22 @@ class BlockTextureCache(private val context: Context) {
         when (specialType) {
             SpecialBlockType.CATALYST_CROSSHAIR -> {
                 val bitmap = if (isDock) scaledCatalystDock else scaledCatalystBoard
-                bitmap?.let { 
-                    bitmapPaint.colorFilter = null
-                    canvas.drawBitmap(it, null, rect, bitmapPaint) 
+                bitmap?.let {
+                    drawAnimatedRelicBlock(canvas, rect, specialType, it, alpha, now)
                 }
                 return
             }
             SpecialBlockType.QUANTUM_WARP_VORTEX -> {
                 val bitmap = if (isDock) scaledWarpDock else scaledWarpBoard
-                bitmap?.let { 
-                    bitmapPaint.colorFilter = null
-                    canvas.drawBitmap(it, null, rect, bitmapPaint) 
+                bitmap?.let {
+                    drawAnimatedRelicBlock(canvas, rect, specialType, it, alpha, now)
                 }
                 return
             }
             SpecialBlockType.NOVA_CORE_EXPLOSION -> {
                 val bitmap = if (isDock) scaledNovaCoreDock else scaledNovaCoreBoard
-                bitmap?.let { 
-                    bitmapPaint.colorFilter = null
-                    canvas.drawBitmap(it, null, rect, bitmapPaint) 
+                bitmap?.let {
+                    drawAnimatedRelicBlock(canvas, rect, specialType, it, alpha, now)
                 }
                 return
             }
@@ -372,28 +441,294 @@ class BlockTextureCache(private val context: Context) {
         val cache = if (isDock) scaledDockCache else scaledBoardCache
         val canonical = ThemeNormalizer.normalize(themeKey)
         val effectiveKey = when (canonical) {
-            ThemeNormalizer.HYPERCUBE -> getHypercubeColorKey(tintColor)
-            ThemeNormalizer.QUANTUM -> getQuantumColorKey(tintColor)
-            ThemeNormalizer.VOID -> getVoidbornColorKey(tintColor)
-            ThemeNormalizer.GLASS -> getGlassColorKey(tintColor)
-            ThemeNormalizer.CYBER -> getCyberColorKey(tintColor)
-            ThemeNormalizer.SOLAR -> getSolarColorKey(tintColor)
+            ThemeNormalizer.SINGULARITY -> "singularity"
+            ThemeNormalizer.SUPERNOVA -> "supernova"
+            ThemeNormalizer.TESSERACT -> "tesseract"
+            ThemeNormalizer.HYPERCUBE -> if (tintColor != 0) getHypercubeColorKey(tintColor) else canonical
+            ThemeNormalizer.QUANTUM -> if (tintColor != 0) getQuantumColorKey(tintColor) else canonical
+            ThemeNormalizer.VOID -> if (tintColor != 0) getVoidbornColorKey(tintColor) else canonical
+            ThemeNormalizer.GLASS -> if (tintColor != 0) getGlassColorKey(tintColor) else canonical
+            ThemeNormalizer.CYBER -> if (tintColor != 0) getCyberColorKey(tintColor) else canonical
+            ThemeNormalizer.SOLAR -> if (tintColor != 0) getSolarColorKey(tintColor) else canonical
             else -> canonical
         }
 
-        val bitmap = cache[effectiveKey] ?: cache[canonical] ?: cache[ThemeNormalizer.GLASS] ?: return
-
-        if (canonical == ThemeNormalizer.HYPERCUBE || canonical == ThemeNormalizer.QUANTUM || canonical == ThemeNormalizer.VOID || canonical == ThemeNormalizer.GLASS || canonical == ThemeNormalizer.CYBER || canonical == ThemeNormalizer.SOLAR) {
-            bitmapPaint.colorFilter = null
-        } else if (tintColor != 0) {
-            bitmapPaint.colorFilter = getLuminanceFilter(tintColor)
-        } else {
-            bitmapPaint.colorFilter = null
+        // On-demand lazy scaling safety net:
+        if (!cache.containsKey(effectiveKey) && !cache.containsKey(canonical)) {
+            val raw = rawSkinMap[effectiveKey] ?: rawSkinMap[canonical] ?: rawSkinMap[ThemeNormalizer.GLASS] ?: rawSkinMap.values.firstOrNull()
+            if (raw != null && !raw.isRecycled) {
+                val targetBoardPx = (if (currentBoardCellPx > 0) currentBoardCellPx else rect.width().toInt()).coerceAtLeast(1)
+                val targetDockPx = (if (currentDockCellPx > 0) currentDockCellPx else (rect.width() * 0.58f).toInt()).coerceAtLeast(1)
+                scaledBoardCache[effectiveKey] = progressiveDownscale(raw, targetBoardPx, targetBoardPx)
+                scaledDockCache[effectiveKey] = progressiveDownscale(raw, targetDockPx, targetDockPx)
+            }
         }
 
-        canvas.drawBitmap(bitmap, null, rect, bitmapPaint)
+        val bitmap = cache[effectiveKey] ?: cache[canonical] ?: cache["glass_cyan"] ?: cache[ThemeNormalizer.GLASS] ?: cache.values.firstOrNull() ?: return
+
+        var drawnWithShader = false
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && canvas.isHardwareAccelerated) {
+            val runtimeShader = when (canonical) {
+                ThemeNormalizer.SINGULARITY -> {
+                    if (singularityRuntimeShader == null) {
+                        try {
+                            singularityRuntimeShader = RuntimeShader(CyberSkinShaders.SINGULARITY_AGSL)
+                        } catch (e: Exception) {
+                            Log.e("BlockTextureCache", "Failed compiling SINGULARITY shader", e)
+                        }
+                    }
+                    singularityRuntimeShader as? RuntimeShader
+                }
+                ThemeNormalizer.SUPERNOVA -> {
+                    if (supernovaRuntimeShader == null) {
+                        try {
+                            supernovaRuntimeShader = RuntimeShader(CyberSkinShaders.SUPERNOVA_AGSL)
+                        } catch (e: Exception) {
+                            Log.e("BlockTextureCache", "Failed compiling SUPERNOVA shader", e)
+                        }
+                    }
+                    supernovaRuntimeShader as? RuntimeShader
+                }
+                ThemeNormalizer.TESSERACT -> {
+                    if (tesseractRuntimeShader == null) {
+                        try {
+                            tesseractRuntimeShader = RuntimeShader(CyberSkinShaders.TESSERACT_AGSL)
+                        } catch (e: Exception) {
+                            Log.e("BlockTextureCache", "Failed compiling TESSERACT shader", e)
+                        }
+                    }
+                    tesseractRuntimeShader as? RuntimeShader
+                }
+                else -> null
+            }
+
+            if (runtimeShader != null) {
+                val bitmapShader = bitmapShaderCache.getOrPut(bitmap) {
+                    BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+                }
+                tempMatrix.reset()
+                tempMatrix.setScale(rect.width() / bitmap.width.toFloat(), rect.height() / bitmap.height.toFloat())
+                bitmapShader.setLocalMatrix(tempMatrix)
+
+                runtimeShader.setInputShader("uContent", bitmapShader)
+                runtimeShader.setFloatUniform("uResolution", rect.width(), rect.height())
+                val timeWrapMs = (2.0 * Math.PI * 10000.0).toLong() // 62831853 ms (~17.45h), exact 2000*PI multiple for zero-discontinuity phase loop
+                runtimeShader.setFloatUniform("uTime", (now % timeWrapMs) / 1000f)
+
+                shaderPaint.shader = runtimeShader
+                if (canonical == ThemeNormalizer.SUPERNOVA || canonical == ThemeNormalizer.SINGULARITY || canonical == ThemeNormalizer.TESSERACT) {
+                    runtimeShader.setFloatUniform("uHasTint", if (tintColor != 0) 1f else 0f)
+                    val red = Color.red(tintColor) / 255f
+                    val green = Color.green(tintColor) / 255f
+                    val blue = Color.blue(tintColor) / 255f
+                    runtimeShader.setFloatUniform("uTintColor", red, green, blue)
+                    shaderPaint.colorFilter = null
+                } else if (tintColor != 0) {
+                    shaderPaint.colorFilter = getLuminanceFilter(tintColor)
+                } else {
+                    shaderPaint.colorFilter = null
+                }
+
+                shaderPaint.alpha = alpha
+                tempLocalRect.set(0f, 0f, rect.width(), rect.height())
+                canvas.withSave {
+                    translate(rect.left, rect.top)
+                    drawRoundRect(tempLocalRect, 4f * density, 4f * density, shaderPaint)
+                }
+                shaderPaint.shader = null
+                shaderPaint.colorFilter = null
+                drawnWithShader = true
+            }
+        }
+
+        if (!drawnWithShader) {
+            if (canonical == ThemeNormalizer.SINGULARITY || canonical == ThemeNormalizer.SUPERNOVA || canonical == ThemeNormalizer.TESSERACT) {
+                if (tintColor != 0) {
+                    bitmapPaint.colorFilter = getLuminanceFilter(tintColor)
+                } else {
+                    bitmapPaint.colorFilter = null
+                }
+            } else if (canonical == ThemeNormalizer.HYPERCUBE || canonical == ThemeNormalizer.QUANTUM || canonical == ThemeNormalizer.VOID || canonical == ThemeNormalizer.GLASS || canonical == ThemeNormalizer.CYBER || canonical == ThemeNormalizer.SOLAR) {
+                bitmapPaint.colorFilter = null
+            } else if (tintColor != 0) {
+                bitmapPaint.colorFilter = getLuminanceFilter(tintColor)
+            } else {
+                bitmapPaint.colorFilter = null
+            }
+
+            canvas.drawBitmap(bitmap, null, rect, bitmapPaint)
+        }
+
         bitmapPaint.colorFilter = null
         bitmapPaint.alpha = 255
+    }
+
+    /**
+     * Renders an armed Pulse Node using `drawable-nodpi/skin_pulse_node.webp` and `PULSE_NODE_AGSL`
+     * on API 33+ hardware-accelerated canvases, with clean scaled bitmap fallback on older APIs.
+     */
+    fun drawPulseNode(
+        canvas: Canvas,
+        rect: RectF,
+        now: Long,
+        chargeLevel: Float = 0.5f,
+        alpha: Int = 255
+    ) {
+        if (scaledPulseNodeBoard == null || scaledPulseNodeBoard?.isRecycled == true) {
+            val targetPx = (if (currentBoardCellPx > 0) currentBoardCellPx else rect.width().toInt()).coerceAtLeast(1)
+            try {
+                val opts = BitmapFactory.Options().apply { inScaled = false }
+                BitmapFactory.decodeResource(context.resources, R.drawable.skin_pulse_node, opts)?.let { raw ->
+                    val scaled = Bitmap.createScaledBitmap(raw, targetPx, targetPx, true)
+                    if (scaled != raw) raw.recycle()
+                    scaledPulseNodeBoard = scaled
+                }
+            } catch (e: Exception) {
+                Log.e("BlockTextureCache", "Failed loading skin_pulse_node", e)
+            }
+        }
+
+        val bitmap = scaledPulseNodeBoard?.takeIf { !it.isRecycled } ?: return
+        var drawnWithShader = false
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && canvas.isHardwareAccelerated) {
+            if (pulseNodeRuntimeShader == null) {
+                try {
+                    pulseNodeRuntimeShader = RuntimeShader(CyberSkinShaders.PULSE_NODE_AGSL)
+                } catch (e: Exception) {
+                    Log.e("BlockTextureCache", "Failed compiling PULSE_NODE_AGSL shader", e)
+                }
+            }
+            val runtimeShader = pulseNodeRuntimeShader as? RuntimeShader
+            if (runtimeShader != null && rect.width() > 1f && rect.height() > 1f) {
+                val bitmapShader = bitmapShaderCache.getOrPut(bitmap) {
+                    BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+                }
+                tempMatrix.reset()
+                tempMatrix.setScale(
+                    rect.width() / bitmap.width.toFloat().coerceAtLeast(1f),
+                    rect.height() / bitmap.height.toFloat().coerceAtLeast(1f)
+                )
+                bitmapShader.setLocalMatrix(tempMatrix)
+
+                val timeWrapMs = (2.0 * Math.PI * 10000.0).toLong()
+                runtimeShader.setInputShader("uContent", bitmapShader)
+                runtimeShader.setFloatUniform("uResolution", rect.width(), rect.height())
+                runtimeShader.setFloatUniform("uTime", (now % timeWrapMs) / 1000f)
+                runtimeShader.setFloatUniform("uCharge", chargeLevel.coerceIn(0f, 1f))
+
+                shaderPaint.shader = runtimeShader
+                shaderPaint.colorFilter = null
+                shaderPaint.alpha = alpha
+                tempLocalRect.set(0f, 0f, rect.width(), rect.height())
+                canvas.withSave {
+                    translate(rect.left, rect.top)
+                    drawRoundRect(tempLocalRect, 4f * density, 4f * density, shaderPaint)
+                }
+                shaderPaint.shader = null
+                shaderPaint.alpha = 255
+                drawnWithShader = true
+            }
+        }
+
+        if (!drawnWithShader) {
+            bitmapPaint.colorFilter = null
+            bitmapPaint.alpha = alpha
+            canvas.drawBitmap(bitmap, null, rect, bitmapPaint)
+            bitmapPaint.alpha = 255
+        }
+    }
+
+    /**
+     * Renders Relic skill block skins with live API 33+ AGSL animations in the dock, while dragging,
+     * and during lock-on, with a smooth pulsing vector rim fallback on older Android versions.
+     */
+    private fun drawAnimatedRelicBlock(
+        canvas: Canvas,
+        rect: RectF,
+        specialType: SpecialBlockType,
+        bitmap: Bitmap,
+        alpha: Int,
+        now: Long
+    ) {
+        if (bitmap.isRecycled) return
+        var drawnWithShader = false
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            canvas.isHardwareAccelerated &&
+            rect.width() > 1f &&
+            rect.height() > 1f
+        ) {
+            val runtimeShader: RuntimeShader? = when (specialType) {
+                SpecialBlockType.QUANTUM_WARP_VORTEX -> {
+                    if (relicWarpRuntimeShader == null) {
+                        relicWarpRuntimeShader = runCatching { RuntimeShader(CyberSkinShaders.RELIC_WARP_BLOCK_AGSL) }.getOrNull()
+                    }
+                    relicWarpRuntimeShader as? RuntimeShader
+                }
+                SpecialBlockType.CATALYST_CROSSHAIR -> {
+                    if (relicSolarRuntimeShader == null) {
+                        relicSolarRuntimeShader = runCatching { RuntimeShader(CyberSkinShaders.RELIC_SOLAR_BLOCK_AGSL) }.getOrNull()
+                    }
+                    relicSolarRuntimeShader as? RuntimeShader
+                }
+                SpecialBlockType.NOVA_CORE_EXPLOSION -> {
+                    if (relicNovaRuntimeShader == null) {
+                        relicNovaRuntimeShader = runCatching { RuntimeShader(CyberSkinShaders.RELIC_NOVA_BLOCK_AGSL) }.getOrNull()
+                    }
+                    relicNovaRuntimeShader as? RuntimeShader
+                }
+                else -> null
+            }
+
+            if (runtimeShader != null) {
+                val bitmapShader = bitmapShaderCache.getOrPut(bitmap) {
+                    BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+                }
+                tempMatrix.reset()
+                tempMatrix.setScale(
+                    rect.width() / bitmap.width.toFloat().coerceAtLeast(1f),
+                    rect.height() / bitmap.height.toFloat().coerceAtLeast(1f)
+                )
+                bitmapShader.setLocalMatrix(tempMatrix)
+
+                val timeWrapMs = (2.0 * Math.PI * 10000.0).toLong()
+                runtimeShader.setInputShader("uContent", bitmapShader)
+                runtimeShader.setFloatUniform("uResolution", rect.width(), rect.height())
+                runtimeShader.setFloatUniform("uTime", (now % timeWrapMs) / 1000f)
+
+                shaderPaint.shader = runtimeShader
+                shaderPaint.colorFilter = null
+                shaderPaint.alpha = alpha
+                tempLocalRect.set(0f, 0f, rect.width(), rect.height())
+                canvas.withSave {
+                    translate(rect.left, rect.top)
+                    drawRoundRect(tempLocalRect, 4f * density, 4f * density, shaderPaint)
+                }
+                shaderPaint.shader = null
+                shaderPaint.alpha = 255
+                drawnWithShader = true
+            }
+        }
+
+        if (!drawnWithShader) {
+            bitmapPaint.colorFilter = null
+            bitmapPaint.alpha = alpha
+            canvas.drawBitmap(bitmap, null, rect, bitmapPaint)
+            bitmapPaint.alpha = 255
+
+            val pulse = (0.5 + 0.5 * sin(now / 180.0)).toFloat()
+            val rimColor = when (specialType) {
+                SpecialBlockType.QUANTUM_WARP_VORTEX -> Color.parseColor("#00E5FF")
+                SpecialBlockType.CATALYST_CROSSHAIR -> Color.parseColor("#FFD600")
+                SpecialBlockType.NOVA_CORE_EXPLOSION -> Color.parseColor("#FF0055")
+                else -> Color.WHITE
+            }
+            relicFallbackRimPaint.color = rimColor
+            relicFallbackRimPaint.alpha = ((95 + 115 * pulse) * (alpha / 255f)).toInt().coerceIn(0, 255)
+            canvas.drawRoundRect(rect, 4f * density, 4f * density, relicFallbackRimPaint)
+        }
     }
 
     private fun getCyberColorKey(tintColor: Int): String {
@@ -514,9 +849,24 @@ class BlockTextureCache(private val context: Context) {
         val bitmap = when (specialType) {
             SpecialBlockType.CATALYST_CROSSHAIR -> scaledCatalystBoard
             SpecialBlockType.QUANTUM_WARP_VORTEX -> scaledWarpBoard
+            SpecialBlockType.NOVA_CORE_EXPLOSION -> scaledNovaCoreBoard
             SpecialBlockType.CIRCUIT_CONDUIT -> scaledCircuitBoard
             else -> scaledBoardCache[effectiveKey] ?: scaledBoardCache[canonical] ?: scaledBoardCache[ThemeNormalizer.GLASS]
         } ?: return
+
+        if (specialType == SpecialBlockType.CATALYST_CROSSHAIR ||
+            specialType == SpecialBlockType.QUANTUM_WARP_VORTEX ||
+            specialType == SpecialBlockType.NOVA_CORE_EXPLOSION
+        ) {
+            tempMatrixCellRect.set(0f, 0f, bitmap.width.toFloat(), bitmap.height.toFloat())
+            canvas.withSave {
+                concat(matrix)
+                drawAnimatedRelicBlock(this, tempMatrixCellRect, specialType, bitmap, alpha, now)
+            }
+            bitmapPaint.colorFilter = null
+            bitmapPaint.alpha = 255
+            return
+        }
 
         bitmapPaint.alpha = alpha
         if (canonical == ThemeNormalizer.HYPERCUBE || canonical == ThemeNormalizer.QUANTUM || canonical == ThemeNormalizer.VOID || canonical == ThemeNormalizer.GLASS || canonical == ThemeNormalizer.CYBER || canonical == ThemeNormalizer.SOLAR) {
@@ -572,6 +922,31 @@ class BlockTextureCache(private val context: Context) {
         }
     }
 
+    private val blockRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.2f * density
+    }
+
+    private fun drawBlockRimAndBorder(canvas: Canvas, rect: RectF, canonical: String, tintColor: Int, alpha: Int) {
+        val rimColor = if (tintColor != 0) {
+            tintColor
+        } else {
+            when (canonical) {
+                ThemeNormalizer.SINGULARITY -> Color.parseColor("#00E5FF")
+                ThemeNormalizer.SUPERNOVA -> Color.parseColor("#FFD600")
+                ThemeNormalizer.TESSERACT -> Color.parseColor("#D500F9")
+                ThemeNormalizer.VOID -> Color.parseColor("#AB47BC")
+                ThemeNormalizer.HYPERCUBE -> Color.parseColor("#00E5FF")
+                ThemeNormalizer.QUANTUM -> Color.parseColor("#00E5FF")
+                else -> Color.parseColor("#1B2A40")
+            }
+        }
+
+        blockRimPaint.color = rimColor
+        blockRimPaint.alpha = (alpha * 0.85f).toInt()
+        canvas.drawRoundRect(rect, 4f * density, 4f * density, blockRimPaint)
+    }
+
     private fun drawRainbowFrame(canvas: Canvas, rect: RectF, now: Long) {
         val hue = (now % 2000L) / 2000f * 360f
         val color = Color.HSVToColor(floatArrayOf(hue, 0.9f, 1.0f))
@@ -588,9 +963,47 @@ class BlockTextureCache(private val context: Context) {
     }
 
     fun recycle() {
+        bitmapShaderCache.clear()
         scaledBoardCache.values.forEach { if (!it.isRecycled) it.recycle() }
         scaledDockCache.values.forEach { if (!it.isRecycled) it.recycle() }
+        rawSkinMap.values.forEach { if (!it.isRecycled) it.recycle() }
+        augmentIconCache.values.forEach { if (!it.isRecycled) it.recycle() }
         scaledBoardCache.clear()
         scaledDockCache.clear()
+        rawSkinMap.clear()
+        augmentIconCache.clear()
+
+        listOf(
+            scaledCatalystBoard, scaledCatalystDock,
+            scaledWarpBoard, scaledWarpDock,
+            scaledNovaCoreBoard, scaledNovaCoreDock,
+            scaledCircuitBoard, scaledCircuitDock,
+            scaledRelic1, scaledRelic2, scaledRelic3Locked, scaledRelic3Unlocked, scaledRelic4, scaledRelic5,
+            scaledCoreIntactBoard, scaledCoreCrackedBoard,
+            scaledInfectedBoard, scaledInfectedDock,
+            scaledStasisJammerBoard, scaledStasisJammerDock,
+            scaledPulseNodeBoard,
+            icEmpStrike, icReroll, icOverdrive,
+            podLeft, podCenter, podRight
+        ).forEach { bmp ->
+            if (bmp != null && !bmp.isRecycled) bmp.recycle()
+        }
+
+        scaledCatalystBoard = null; scaledCatalystDock = null
+        scaledWarpBoard = null; scaledWarpDock = null
+        scaledNovaCoreBoard = null; scaledNovaCoreDock = null
+        scaledCircuitBoard = null; scaledCircuitDock = null
+        scaledRelic1 = null; scaledRelic2 = null
+        scaledRelic3Locked = null; scaledRelic3Unlocked = null
+        scaledRelic4 = null; scaledRelic5 = null
+        scaledCoreIntactBoard = null; scaledCoreCrackedBoard = null
+        scaledInfectedBoard = null; scaledInfectedDock = null
+        scaledStasisJammerBoard = null; scaledStasisJammerDock = null
+        scaledPulseNodeBoard = null
+        pulseNodeRuntimeShader = null
+        icEmpStrike = null; icReroll = null; icOverdrive = null
+        podLeft = null; podCenter = null; podRight = null
+        currentBoardCellPx = 0
+        currentDockCellPx = 0
     }
 }

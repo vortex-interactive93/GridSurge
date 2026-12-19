@@ -42,6 +42,7 @@ data class MatchFindResponse(
     @SerialName("room_id") val room_id: String? = null,
     @SerialName("shared_seed") val shared_seed: Long? = null,
     @SerialName("start_epoch_ms") val start_epoch_ms: Long? = null,
+    @SerialName("server_now_ms") val server_now_ms: Long? = null,
     @SerialName("rival_id") val rival_id: String? = null,
     @SerialName("rival_callsign") val rival_callsign: String? = null,
     @SerialName("rival_mmr") val rival_mmr: Int? = null,
@@ -52,6 +53,7 @@ data class MatchFindResponse(
     val roomId: String? get() = room_id
     val sharedSeed: Long? get() = shared_seed
     val startEpochMs: Long? get() = start_epoch_ms
+    val serverNowMs: Long? get() = server_now_ms
     val rivalCallsign: String? get() = rival_callsign
     val rivalMmr: Int? get() = rival_mmr
     val rivalAvatarKey: String? get() = rival_avatar_key
@@ -68,6 +70,8 @@ data class LiveCombatPacket(
     @SerialName("tko") val tko: Boolean = false,
     @SerialName("apm") val apm: Int = 0,
     @SerialName("flushes") val flushes: Int = 0,
+    @SerialName("occ") val boardOccupancy: Float = 0f,
+    @SerialName("mask") val boardMask: Long = 0L,
     @SerialName("ts") val timestampMs: Long = System.currentTimeMillis()
 )
 

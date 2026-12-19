@@ -93,6 +93,26 @@ fun StageBriefingModal(
                 )
 
                 // Primary Directive Box
+                if (blueprint.sectorId == 3) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color(0x33FF0055))
+                            .border(1.dp, Color(0xFFFF0055), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "THREAT CLASS: CRIMSON CIPHER // Chain a 2x Combo or Dual Clear to decrypt locked Crimson Ciphers.",
+                            color = Color(0xFFFF0055),
+                            fontSize = 9.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -120,7 +140,8 @@ fun StageBriefingModal(
                     Text("TRI-DIRECTIVE MASTERY PROTOCOL", color = Color(0xFF5C8599), fontSize = 9.sp, fontFamily = FontFamily.Monospace)
 
                     BenchmarkRow("★ 1", "Complete Primary Directive: ${blueprint.objective.title}")
-                    BenchmarkRow("★ 2", "Efficiency: ≤${benchmark.moveBudgetStar2} Moves or <${benchmark.timeLimitSecStar2}s")
+                    val star2Text = if (benchmark.moveBudgetStar2 > 0) "Efficiency: ≤${benchmark.moveBudgetStar2} Moves" else "Tactical Speed: <${benchmark.timeLimitSecStar2}s"
+                    BenchmarkRow("★ 2", star2Text)
                     BenchmarkRow("★ 3", benchmark.masteryFeat.description)
                 }
 

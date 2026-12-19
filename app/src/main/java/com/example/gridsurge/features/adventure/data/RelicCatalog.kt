@@ -54,7 +54,7 @@ object RelicCatalog {
         sectorNumber = 3,
         name = "VOID ABYSSAL DRIVE",
         codeName = "PHOENIX // PROTOCOL",
-        description = "Advanced gravitational regulator extracted from the Void Abyss.",
+        description = "Overcharged gravitational supernova unit extracted from the Crimson Breach.",
         rewardTitle = "VOID ARCHITECT",
         rewardBadgeRes = R.drawable.ic_medal_platinum,
         rewardStars = 200,

@@ -1,17 +1,18 @@
 package com.example.gridsurge.game.render
 
 import android.graphics.*
+import android.os.Build
 import com.example.gridsurge.game.blitz.TimeBlitzEngine
+import com.example.gridsurge.game.render.shaders.CyberSkinShaders
 import kotlin.math.sin
 import kotlin.random.Random
 
 class TimeBlitzHudRenderer(private val density: Float) {
 
-    private val timerBarBounds = RectF()
     private val feverBarBounds = RectF()
     private val feverProgressBounds = RectF()
-    private val timerProgressBounds = RectF()
     private val feverBadgeRect = RectF()
+    private val arcRect = RectF()
     private val auraPath = Path()
 
     // Pre-allocated Paints (Zero allocations in onDraw)
@@ -24,7 +25,11 @@ class TimeBlitzHudRenderer(private val density: Float) {
         strokeWidth = 1.5f * density
         color = Color.parseColor("#263859")
     }
-    private val timerFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val tickNotchPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.2f * density
+        color = Color.parseColor("#447AA2C4")
+    }
     private val feverFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
 
     private val textHeaderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -49,6 +54,20 @@ class TimeBlitzHudRenderer(private val density: Float) {
         strokeCap = Paint.Cap.ROUND
         color = Color.WHITE
     }
+    private val cornerArcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeWidth = 3f * density
+    }
+
+    private val feverShader: RuntimeShader? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        runCatching { RuntimeShader(CyberSkinShaders.BLITZ_FEVER_BAR_AGSL) }.getOrNull()
+    } else null
+    private val shaderMatrix = Matrix()
+
+    private val tempHsv = FloatArray(3)
+    private val colorChargeCyan = Color.parseColor("#00E5FF")
+    private val colorHeaderSubtle = Color.parseColor("#8FA3BF")
 
     private var lastAuraTime = 0L
 
@@ -58,86 +77,89 @@ class TimeBlitzHudRenderer(private val density: Float) {
         blitzEngine: TimeBlitzEngine,
         now: Long
     ) {
-        val hudTop = gridBounds.top - (54f * density)
-        timerBarBounds.set(gridBounds.left, hudTop, gridBounds.right, hudTop + (11f * density))
-        feverBarBounds.set(gridBounds.left, timerBarBounds.bottom + (5f * density), gridBounds.right, timerBarBounds.bottom + (11f * density))
+        val barH = 10f * density
+        val hudTop = gridBounds.top - (40f * density)
+        feverBarBounds.set(gridBounds.left, hudTop, gridBounds.right, hudTop + barH)
 
         val isFever = blitzEngine.isFeverActive
-        val timeSec = blitzEngine.secondsRemaining
-        val timeRatio = (timeSec / blitzEngine.initialTimeSec).coerceIn(0f, 1f)
-        val isLowTime = timeSec <= 15f && !blitzEngine.isTimeExpired
-
-        // 1. Draw Time Gauge
-        canvas.drawRoundRect(timerBarBounds, 3f * density, 3f * density, gaugeTrackPaint)
-        canvas.drawRoundRect(timerBarBounds, 3f * density, 3f * density, gaugeBorderPaint)
-
-        timerFillPaint.color = when {
-            isLowTime -> {
-                val pulse = (sin(now / 80.0) * 0.5 + 0.5).toFloat()
-                if (pulse > 0.5f) Color.parseColor("#FF0055") else Color.parseColor("#80FF0055")
-            }
-            timeSec <= 30f -> Color.parseColor("#FFD600")
-            else -> Color.parseColor("#00E5FF")
-        }
-
-        timerProgressBounds.set(
-            timerBarBounds.left,
-            timerBarBounds.top,
-            timerBarBounds.left + (timerBarBounds.width() * timeRatio),
-            timerBarBounds.bottom
-        )
-        canvas.drawRoundRect(timerProgressBounds, 3f * density, 3f * density, timerFillPaint)
-
-        // 2. Draw Fever Gauge
-        canvas.drawRoundRect(feverBarBounds, 3f * density, 3f * density, gaugeTrackPaint)
-        canvas.drawRoundRect(feverBarBounds, 3f * density, 3f * density, gaugeBorderPaint)
-
         val feverRatio = blitzEngine.feverMeter.coerceIn(0f, 1f)
 
-        feverFillPaint.color = if (isFever) {
-            val hue = (now % 1200L) / 1200f * 360f // Cycling Rainbow Plasma
-            Color.HSVToColor(floatArrayOf(hue, 0.9f, 1.0f))
-        } else {
-            Color.parseColor("#FF0055")
+        // 1. Draw AGSL Quantum Fever Reactor Bar (replaces duplicate timer bar)
+        canvas.drawRoundRect(feverBarBounds, 3.5f * density, 3.5f * density, gaugeTrackPaint)
+
+        if (feverRatio > 0.005f) {
+            feverProgressBounds.set(
+                feverBarBounds.left,
+                feverBarBounds.top,
+                feverBarBounds.left + (feverBarBounds.width() * feverRatio),
+                feverBarBounds.bottom
+            )
+
+            val runtimeShader = feverShader
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && runtimeShader != null) {
+                runtimeShader.setFloatUniform("uResolution", feverBarBounds.width().coerceAtLeast(1f), barH.coerceAtLeast(1f))
+                runtimeShader.setFloatUniform("uTime", (now % 100_000L) / 1000f)
+                runtimeShader.setFloatUniform("uFeverActive", if (isFever) 1.0f else 0.0f)
+                shaderMatrix.setTranslate(feverBarBounds.left, feverBarBounds.top)
+                runtimeShader.setLocalMatrix(shaderMatrix)
+                feverFillPaint.shader = runtimeShader
+                feverFillPaint.color = Color.WHITE
+            } else {
+                feverFillPaint.shader = null
+                feverFillPaint.color = if (isFever) {
+                    tempHsv[0] = (now % 1200L) / 1200f * 360f
+                    tempHsv[1] = 0.9f
+                    tempHsv[2] = 1.0f
+                    Color.HSVToColor(tempHsv)
+                } else {
+                    colorChargeCyan
+                }
+            }
+            canvas.drawRoundRect(feverProgressBounds, 3.5f * density, 3.5f * density, feverFillPaint)
+            feverFillPaint.shader = null
         }
 
-        feverProgressBounds.set(
-            feverBarBounds.left,
-            feverBarBounds.top,
-            feverBarBounds.left + (feverBarBounds.width() * feverRatio),
-            feverBarBounds.bottom
-        )
-        canvas.drawRoundRect(feverProgressBounds, 3f * density, 3f * density, feverFillPaint)
+        // Crisp border & 25% / 50% / 75% reactor notches
+        canvas.drawRoundRect(feverBarBounds, 3.5f * density, 3.5f * density, gaugeBorderPaint)
+        for (quarter in 1..3) {
+            val tickX = feverBarBounds.left + feverBarBounds.width() * (quarter * 0.25f)
+            canvas.drawLine(tickX, feverBarBounds.top + 1.5f * density, tickX, feverBarBounds.bottom - 1.5f * density, tickNotchPaint)
+        }
 
-        // 3. Header & Non-Colliding Fever Banner
-        textHeaderPaint.textSize = 10f * density
-        textHeaderPaint.color = Color.parseColor("#8FA3BF")
-        canvas.drawText("QUANTUM TIME BLITZ", timerBarBounds.left, hudTop - (6f * density), textHeaderPaint)
-
+        // 2. Header & Active Overdrive Pill
         if (isFever) {
-            val bannerW = 210f * density
-            val bannerH = 18f * density
+            val bannerW = 228f * density
+            val bannerH = 17f * density
             val bannerCx = gridBounds.centerX()
-            val bannerCy = hudTop - (10f * density)
+            val bannerCy = hudTop - (14f * density)
 
             feverBadgeRect.set(bannerCx - bannerW / 2f, bannerCy - bannerH / 2f, bannerCx + bannerW / 2f, bannerCy + bannerH / 2f)
-            
-            // Draw subtle glow badge behind text
+
             val pulse = (sin(now / 100.0) * 0.5 + 0.5).toFloat()
-            feverBadgeBgPaint.color = Color.HSVToColor((180 + pulse * 75).toInt(), floatArrayOf((now % 1000L) / 1000f * 360f, 0.9f, 0.9f))
+            tempHsv[0] = (now % 1000L) / 1000f * 360f
+            tempHsv[1] = 0.9f
+            tempHsv[2] = 0.9f
+            feverBadgeBgPaint.color = Color.HSVToColor((185 + pulse * 70).toInt(), tempHsv)
             canvas.drawRoundRect(feverBadgeRect, 4f * density, 4f * density, feverBadgeBgPaint)
 
-            feverBadgePaint.textSize = 10.5f * density
+            feverBadgePaint.textSize = 9.5f * density
             feverBadgePaint.color = Color.WHITE
-            canvas.drawText("★ QUANTUM FEVER 2X OVERDRIVE ★", bannerCx, bannerCy + (3.5f * density), feverBadgePaint)
+            canvas.drawText("★ 3X FEVER OVERDRIVE ACTIVE ★", bannerCx, bannerCy + (3.2f * density), feverBadgePaint)
 
             renderQuantumEventHorizonAura(canvas, gridBounds, now)
+            renderFeverCornerArcs(canvas, gridBounds, now)
+        } else {
+            textHeaderPaint.textSize = 9.5f * density
+            textHeaderPaint.color = colorHeaderSubtle
+            canvas.drawText("QUANTUM FEVER CHARGE", feverBarBounds.left, hudTop - (6f * density), textHeaderPaint)
         }
     }
 
     private fun renderQuantumEventHorizonAura(canvas: Canvas, bounds: RectF, now: Long) {
-        val hue = ((now + 300) % 1400L) / 1400f * 360f
-        val auraColor = Color.HSVToColor(floatArrayOf(hue, 0.85f, 1.0f))
+        tempHsv[0] = ((now + 300) % 1400L) / 1400f * 360f
+        tempHsv[1] = 0.85f
+        tempHsv[2] = 1.0f
+        val auraColor = Color.HSVToColor(tempHsv)
 
         auraGlowPaint.color = auraColor
         auraGlowPaint.strokeWidth = 6f * density
@@ -153,6 +175,27 @@ class TimeBlitzHudRenderer(private val density: Float) {
 
         canvas.drawPath(auraPath, auraGlowPaint)
         canvas.drawPath(auraPath, auraCorePaint)
+    }
+
+    private fun renderFeverCornerArcs(canvas: Canvas, bounds: RectF, now: Long) {
+        val pulseAlpha = (140 + sin(now / 90.0) * 90).toInt().coerceIn(50, 230)
+        cornerArcPaint.color = Color.argb(pulseAlpha, 255, 214, 0)
+        val r = 16f * density
+        val pad = 5f * density
+
+        // Top-left & top-right subtle corner arcs
+        arcRect.set(bounds.left - pad, bounds.top - pad, bounds.left - pad + r * 2f, bounds.top - pad + r * 2f)
+        canvas.drawArc(arcRect, 180f, 90f, false, cornerArcPaint)
+
+        arcRect.set(bounds.right + pad - r * 2f, bounds.top - pad, bounds.right + pad, bounds.top - pad + r * 2f)
+        canvas.drawArc(arcRect, 270f, 90f, false, cornerArcPaint)
+
+        // Bottom-left & bottom-right subtle corner arcs
+        arcRect.set(bounds.left - pad, bounds.bottom + pad - r * 2f, bounds.left - pad + r * 2f, bounds.bottom + pad)
+        canvas.drawArc(arcRect, 90f, 90f, false, cornerArcPaint)
+
+        arcRect.set(bounds.right + pad - r * 2f, bounds.bottom + pad - r * 2f, bounds.right + pad, bounds.bottom + pad)
+        canvas.drawArc(arcRect, 0f, 90f, false, cornerArcPaint)
     }
 
     private fun buildAuraPath(bounds: RectF) {

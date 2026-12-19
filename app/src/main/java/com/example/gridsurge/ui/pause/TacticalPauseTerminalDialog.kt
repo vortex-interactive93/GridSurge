@@ -8,8 +8,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
@@ -26,6 +28,7 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -76,11 +79,19 @@ fun TacticalPauseTerminalDialog(
             modeSubtitle = telemetry.sectorOrSeedTag,
             directiveText = telemetry.directive,
             elapsedSeconds = totalSec,
-            telemetryMetrics = listOf(
-                TelemetryPillSpec("SCORE", String.format(Locale.US, "%,d", telemetry.currentScore), Color.White),
-                TelemetryPillSpec(telemetry.primaryMetricLabel, telemetry.primaryMetricValue, telemetry.primaryMetricColor),
-                TelemetryPillSpec(telemetry.secondaryMetricLabel, telemetry.secondaryMetricValue, Color(0xFF00E5FF))
-            ),
+            telemetryMetrics = if (telemetry.primaryMetricLabel == "YOUR SCORE") {
+                listOf(
+                    TelemetryPillSpec("YOUR SCORE", String.format(Locale.US, "%,d", telemetry.currentScore), Color(0xFF00E5FF)),
+                    TelemetryPillSpec("RIVAL SCORE", telemetry.secondaryMetricValue, Color(0xFFFFD600)),
+                    TelemetryPillSpec("TIME LEFT", telemetry.timeElapsedFormatted, Color.White)
+                )
+            } else {
+                listOf(
+                    TelemetryPillSpec("SCORE", String.format(Locale.US, "%,d", telemetry.currentScore), Color.White),
+                    TelemetryPillSpec(telemetry.primaryMetricLabel, telemetry.primaryMetricValue, telemetry.primaryMetricColor),
+                    TelemetryPillSpec(telemetry.secondaryMetricLabel, telemetry.secondaryMetricValue, Color(0xFF00E5FF))
+                )
+            },
             isRestartPermitted = isRestartAvailable && telemetry.isRestartAvailable,
             activeConfirmation = PauseConfirmationIntent.NONE
         )
@@ -142,12 +153,14 @@ fun TacticalPauseTerminalDialog(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color(0xCC03060B))
-                .padding(horizontal = 22.dp),
+                .safeDrawingPadding()
+                .padding(horizontal = 22.dp, vertical = 12.dp),
             contentAlignment = Alignment.Center
         ) {
             Box(
                 modifier = modifier
                     .fillMaxWidth()
+                    .widthIn(max = 440.dp)
                     .cyberBorderGlow(
                         colors = listOf(Color(0xFF00E5FF), Color(0xFF004466)),
                         cornerRadius = 14.dp
@@ -191,6 +204,7 @@ fun TacticalPauseTerminalDialog(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
                         .padding(horizontal = 20.dp, vertical = 22.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -221,18 +235,21 @@ fun TacticalPauseTerminalDialog(
                             )
                         }
 
-                        Text(
-                            text = String.format(
-                                Locale.US,
-                                "%02d:%02d",
-                                config.elapsedSeconds / 60,
-                                config.elapsedSeconds % 60
-                            ),
-                            color = Color.White,
-                            fontSize = 11.sp,
-                            fontFamily = OrbitronFontFamily,
-                            fontWeight = FontWeight.Bold
-                        )
+                        val hasTimeLeftPill = config.telemetryMetrics.any { it.label == "TIME LEFT" }
+                        if (!hasTimeLeftPill) {
+                            Text(
+                                text = String.format(
+                                    Locale.US,
+                                    "%02d:%02d",
+                                    config.elapsedSeconds / 60,
+                                    config.elapsedSeconds % 60
+                                ),
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontFamily = OrbitronFontFamily,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
 
                     Text(
@@ -256,7 +273,8 @@ fun TacticalPauseTerminalDialog(
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
                                     text = config.modeTitle,
@@ -264,15 +282,21 @@ fun TacticalPauseTerminalDialog(
                                     fontSize = 11.sp,
                                     fontFamily = OrbitronFontFamily,
                                     fontWeight = FontWeight.Black,
-                                    letterSpacing = 1.sp
+                                    letterSpacing = 1.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
                                 )
+                                Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = config.modeSubtitle,
                                     color = Color(0xFF556980),
                                     fontSize = 8.sp,
                                     fontFamily = ChakraPetchFontFamily,
                                     fontWeight = FontWeight.Bold,
-                                    letterSpacing = 0.5.sp
+                                    letterSpacing = 0.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
 
@@ -344,7 +368,7 @@ fun TacticalPauseTerminalDialog(
 
                             DestructiveTextButton(
                                 text = abortActionLabel,
-                                color = Color(0xFFFF0055),
+                                color = Color(0xFFFF4D7D),
                                 modifier = Modifier.weight(1f),
                                 onClick = {
                                     SfxManager.playSfx(SfxType.SNAP_TICK)
@@ -519,8 +543,8 @@ private fun DestructiveTextButton(
         modifier = modifier
             .height(38.dp)
             .clip(RoundedCornerShape(6.dp))
-            .background(color.copy(alpha = 0.10f))
-            .border(1.2.dp, color.copy(alpha = 0.60f), RoundedCornerShape(6.dp))
+            .background(color.copy(alpha = 0.16f))
+            .border(1.2.dp, color.copy(alpha = 0.80f), RoundedCornerShape(6.dp))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {

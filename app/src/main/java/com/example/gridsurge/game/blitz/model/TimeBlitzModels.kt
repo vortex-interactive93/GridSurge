@@ -37,8 +37,8 @@ enum class BlitzTerminalPhase {
 data class BlitzTerminalSequenceState(
     var phase: BlitzTerminalPhase = BlitzTerminalPhase.RUNNING,
     var sequenceElapsedSec: Float = 0f,
-    val freezeDurationSec: Float = 0.8f,
-    val sweepDurationSec: Float = 0.4f
+    val freezeDurationSec: Float = 0.65f,
+    val sweepDurationSec: Float = 0.45f
 ) {
     val totalSequenceDuration: Float get() = freezeDurationSec + sweepDurationSec
     val isSequenceFinished: Boolean get() = phase == BlitzTerminalPhase.DEBRIEF_MOUNTED
@@ -46,9 +46,10 @@ data class BlitzTerminalSequenceState(
 
 enum class ChronoRefundTier(val seconds: Int, val tag: String, val color: Color) {
     NONE(0, "", Color.Transparent),
-    DOUBLE_CLEAR(2, "+2s CHRONO", Color(0xFF00E5FF)),
-    TRIPLE_CLEAR(4, "+4s OVERCLOCK", Color(0xFFFFD600)),
-    MEGA_BLITZ(7, "+7s SUPERNOVA", Color(0xFFFF1744))
+    STREAK_CHRONO(1, "STREAK CHRONO", Color(0xFF00E5FF)),
+    DOUBLE_CLEAR(2, "CHRONO SURGE", Color(0xFF00E5FF)),
+    TRIPLE_CLEAR(4, "OVERCLOCK", Color(0xFFFFD600)),
+    MEGA_BLITZ(7, "SUPERNOVA", Color(0xFFFF1744))
 }
 
 data class BuzzerBeaterState(
@@ -122,6 +123,8 @@ data class BlitzScorecardDebrief(
     val chronoRefundTotalSec: Int,
     val starReward: Int,
     val globalRank: Int? = null,
+    val isSyncingRank: Boolean = false,
+    val isBoardLockup: Boolean = false,
     val isNewPersonalBest: Boolean = false,
     val isNewPpmPb: Boolean = false,
     val isNewComboPb: Boolean = false

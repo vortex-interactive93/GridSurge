@@ -37,6 +37,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.gridsurge.R
+import com.example.gridsurge.ui.components.CrispRankCrestImage
 
 enum class OperatorFeatBadge(
     val badgeId: String,
@@ -59,8 +60,8 @@ enum class OperatorFeatBadge(
     HYPER_THROUGHPUT("HYPER_THROUGHPUT", "Hyper Throughput", R.drawable.hyper_throughput_sigil, Color(0xFFAEEA00), "Place ≥ 35 blocks and clear ≥ 8 lines in under 45 seconds.");
 
     companion object {
-        fun fromId(id: String): OperatorFeatBadge {
-            return entries.find { it.badgeId.equals(id, ignoreCase = true) } ?: DECA_SURGE
+        fun fromId(id: String): OperatorFeatBadge? {
+            return entries.find { it.badgeId.equals(id, ignoreCase = true) }
         }
     }
 }
@@ -154,7 +155,9 @@ data class OperatorCardData(
     val equippedBadges: List<OperatorFeatBadge>,
     val isLocalPlayer: Boolean,
     val avatarResId: Int = R.drawable.avatar_caucasian_male,
-    val rankCrestResId: Int = R.drawable.ic_rank_crest_gold
+    val rankCrestResId: Int = R.drawable.ic_rank_crest_gold,
+    val activeTitle: String = "GRID INITIATE",
+    val winStreak: Int = 0
 )
 
 @Composable
@@ -237,30 +240,80 @@ fun TacticalOperatorCard(
 
                     // Player Name & Rank Telemetry
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = data.callsign.uppercase(),
-                            color = Color.White,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "${data.tierTitle} //${data.mmr} MMR",
-                            color = accentColor.copy(alpha = 0.9f),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            fontFamily = FontFamily.Monospace
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = data.callsign.uppercase(),
+                                color = Color.White,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            if (data.winStreak >= 2) {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(Color(0xFFFF9100).copy(alpha = 0.2f))
+                                        .border(0.5.dp, Color(0xFFFF9100), RoundedCornerShape(4.dp))
+                                        .padding(horizontal = 4.dp, vertical = 1.dp)
+                                ) {
+                                    Text(
+                                        text = "🔥 ${data.winStreak}",
+                                        color = Color(0xFFFF9100),
+                                        fontSize = 7.5.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Black
+                                    )
+                                }
+                            }
+                        }
+
+                        val showDistinctTitle = data.activeTitle.isNotBlank() && !data.activeTitle.equals(data.tierTitle, ignoreCase = true)
+                        if (showDistinctTitle) {
+                            val titleLen = data.activeTitle.length
+                            val titleFontSize = if (titleLen > 15) 7.5.sp else 8.5.sp
+                            val titleSpacing = if (titleLen > 15) (-0.3).sp else 0.sp
+
+                            Text(
+                                text = data.activeTitle.uppercase(),
+                                color = Color(0xFF8FA3BF),
+                                fontSize = titleFontSize,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFamily = FontFamily.Monospace,
+                                letterSpacing = titleSpacing,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = data.tierTitle.uppercase(),
+                                color = accentColor.copy(alpha = 0.95f),
+                                fontSize = 8.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        } else {
+                            Text(
+                                text = data.tierTitle.uppercase(),
+                                color = accentColor.copy(alpha = 0.9f),
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFamily = FontFamily.Monospace,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
 
                     Spacer(modifier = Modifier.width(8.dp))
 
                     // Rank Crest Graphic
-                    Image(
-                        painter = painterResource(id = data.rankCrestResId),
+                    CrispRankCrestImage(
+                        resId = data.rankCrestResId,
                         contentDescription = data.tierTitle,
                         modifier = Modifier.size(30.dp)
                     )

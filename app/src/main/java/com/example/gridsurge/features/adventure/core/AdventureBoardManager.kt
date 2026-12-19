@@ -24,6 +24,8 @@ interface AdventureEventListener {
     fun onCriticalMeltdownExplosion(row: Int, col: Int, onFinished: () -> Unit)
     fun onSectorVictory(stars: Int, elapsed: Int)
     fun onSectorDefeat()
+    fun onLockedCipherHit(row: Int, col: Int) {}
+    fun onCoreNeutralized(row: Int, col: Int) {}
 }
 
 class AdventureBoardManager(private val eventListener: AdventureEventListener) {
@@ -43,6 +45,8 @@ class AdventureBoardManager(private val eventListener: AdventureEventListener) {
     var moveBudget: Int = 0
     var movesRemaining: Int = 0
     private var isWave2Spawned: Boolean = false
+    private var pendingWave2Placements: List<Pair<Int, Int>>? = null
+    private var pendingWave2SectorId: Int? = null
     private var isVictoryDispatched: Boolean = false
     private var isDefeatDispatched: Boolean = false
 
@@ -80,6 +84,8 @@ class AdventureBoardManager(private val eventListener: AdventureEventListener) {
         bossHp = 100
         isBossDefeated = false
         isWave2Spawned = false
+        pendingWave2Placements = null
+        pendingWave2SectorId = null
         isVictoryDispatched = false
         isDefeatDispatched = false
 
@@ -102,12 +108,14 @@ class AdventureBoardManager(private val eventListener: AdventureEventListener) {
 
         blueprint.initialCores.forEach { spec ->
             if (spec.row in 0 until 8 && spec.col in 0 until 8) {
-                val kind = when (blueprint.sectorId) {
-                    2 -> CoreKind.AMBER_FURNACE
-                    3 -> CoreKind.CRIMSON_CIPHER_LOCKED
-                    4 -> CoreKind.EMERALD_CONDUIT
-                    5 -> CoreKind.PURPLE_SINGULARITY
-                    else -> CoreKind.CYAN_REACTOR
+                val kind = when (spec.coreType) {
+                    SectorCoreType.SOLAR_CRUCIBLE_SEC2 -> CoreKind.AMBER_FURNACE
+                    SectorCoreType.CRIMSON_CIPHER_SEC3 -> {
+                        if (spec.isLocked) CoreKind.CRIMSON_CIPHER_LOCKED else CoreKind.CRIMSON_CIPHER_EXPOSED
+                    }
+                    SectorCoreType.BIO_CONDUIT_SEC4 -> CoreKind.EMERALD_CONDUIT
+                    SectorCoreType.VOID_SINGULARITY_SEC5 -> CoreKind.PURPLE_SINGULARITY
+                    SectorCoreType.CHRONO_REACTOR_SEC1 -> CoreKind.CYAN_REACTOR
                 }
                 grid[spec.row][spec.col].apply {
                     isFilled = true
@@ -115,7 +123,7 @@ class AdventureBoardManager(private val eventListener: AdventureEventListener) {
                     coreKind = kind
                     coreIntegrity = CoreIntegrity.INTACT
                     hitsRemaining = spec.maxHits
-                    turnsRemaining = if (blueprint.sectorId == 2 && !spec.isLocked) baseFurnaceMoves else 99
+                    turnsRemaining = if (kind == CoreKind.AMBER_FURNACE && !spec.isLocked) baseFurnaceMoves else 99
                     isInvulnerable = spec.isLocked
                     isMeltdownActive = false
                 }
@@ -176,12 +184,25 @@ class AdventureBoardManager(private val eventListener: AdventureEventListener) {
 
         activeCoresRemaining = (activeCoresRemaining - 1).coerceAtLeast(0)
         eventListener.onCoreCountUpdated(activeCoresRemaining)
+        eventListener.onCoreNeutralized(row, col)
 
         val bp = activeBlueprint ?: return
         val isBossStage = bp.levelNumber % 9 == 0
 
         if (isBossStage && row == 3 && col == 3) {
             isBossDefeated = true
+        }
+
+        // Stage 5-9 fallback: if only locked cipher (1,1) and boss (3,3) remain, unlock (1,1) so player cannot soft-lock
+        if (isBossStage && bp.sectorId == 5 && activeCoresRemaining == 2 &&
+            grid[1][1].isCore && grid[1][1].coreIntegrity != CoreIntegrity.DESTROYED && grid[1][1].isInvulnerable &&
+            grid[3][3].isCore && grid[3][3].isInvulnerable
+        ) {
+            grid[1][1].isInvulnerable = false
+            if (grid[1][1].coreKind == CoreKind.CRIMSON_CIPHER_LOCKED) {
+                grid[1][1].coreKind = CoreKind.CRIMSON_CIPHER_EXPOSED
+            }
+            eventListener.onMilestoneReached(50)
         }
 
         if (isBossStage && activeCoresRemaining == 1 && grid[3][3].isInvulnerable) {
@@ -200,21 +221,46 @@ class AdventureBoardManager(private val eventListener: AdventureEventListener) {
                 3 -> listOf(1 to 1, 6 to 6, 3 to 3)
                 else -> listOf(1 to 1, 6 to 6)
             }
-            spawnWave2(wave2Placements, bp.sectorId)
+            if (isAnimationDeferred) {
+                pendingWave2Placements = wave2Placements
+                pendingWave2SectorId = bp.sectorId
+            } else {
+                spawnWave2(wave2Placements, bp.sectorId)
+            }
             return
         }
 
         checkVictoryConditions(elapsedSec)
     }
 
+    fun applyPulseBlastDamageAt(row: Int, col: Int, elapsedSec: Int): Boolean {
+        if (row !in 0..7 || col !in 0..7) return false
+        val cell = grid[row][col]
+        if (!cell.isCore || cell.coreIntegrity == CoreIntegrity.DESTROYED || cell.isInvulnerable) {
+            return false
+        }
+        cell.hitsRemaining--
+        return if (cell.hitsRemaining <= 0) {
+            neutralizeCore(row, col, elapsedSec)
+            true
+        } else {
+            cell.coreIntegrity = CoreIntegrity.CRACKED
+            eventListener.onCoresCracked(listOf(cell))
+            false
+        }
+    }
+
     fun processLineClears(
         clearedRows: List<Int>,
         clearedCols: List<Int>,
         elapsedSec: Int,
-        currentScore: Long
+        currentScore: Long,
+        comboStreak: Int = 0
     ) {
         val bp = activeBlueprint ?: return
         val totalLines = clearedRows.size + clearedCols.size
+
+        checkAndUnlockCiphers(comboStreak, totalLines)
 
         if (bp.objective.type == ObjectiveType.LINE_CLEANSE && totalLines > 0) {
             linesClearedThisStage += totalLines
@@ -260,30 +306,36 @@ class AdventureBoardManager(private val eventListener: AdventureEventListener) {
                     val packed = (r shl 3) or c
                     val bit = 1L shl packed
 
-                    if (cell.isCore && cell.coreIntegrity != CoreIntegrity.DESTROYED && !cell.isInvulnerable) {
-                        cell.hitsRemaining--
-                        
-                        // --- Dynamic Surge: Award Scaled Refunds (+3 or +5 to account for -1 move cost) ---
-                        if (activeBlueprint?.sectorId == 2) {
-                            val bonusMoves = if (totalLines >= 2) 5 else 3
-                            applyMoveExtension(bonusMoves)
-                            eventListener.onTimeRefundAwarded(bonusMoves)
-                        }
-
-                        if (cell.hitsRemaining <= 0) {
-                            if (cell.coreKind == CoreKind.AMBER_FURNACE) {
-                                if ((enqueuedMask and bit) == 0L) {
-                                    enqueuedMask = enqueuedMask or bit
-                                    detonationQueue[queueTail++] = packed
-                                }
-                            } else {
-                                neutralizeCore(r, c, elapsedSec)
+                    if (cell.isCore && cell.coreIntegrity != CoreIntegrity.DESTROYED) {
+                        if (cell.isInvulnerable) {
+                            if (cell.coreKind == CoreKind.CRIMSON_CIPHER_LOCKED) {
+                                eventListener.onLockedCipherHit(r, c)
                             }
                         } else {
-                            cell.coreIntegrity = CoreIntegrity.CRACKED
-                            if ((crackedMask and bit) == 0L) {
-                                crackedMask = crackedMask or bit
-                                crackedList.add(cell)
+                            cell.hitsRemaining--
+                        
+                            // --- Dynamic Surge: Award Scaled Refunds (+3 or +5 to account for -1 move cost) ---
+                            if (activeBlueprint?.sectorId == 2) {
+                                val bonusMoves = if (totalLines >= 2) 5 else 3
+                                applyMoveExtension(bonusMoves)
+                                eventListener.onTimeRefundAwarded(bonusMoves)
+                            }
+
+                            if (cell.hitsRemaining <= 0) {
+                                if (cell.coreKind == CoreKind.AMBER_FURNACE) {
+                                    if ((enqueuedMask and bit) == 0L) {
+                                        enqueuedMask = enqueuedMask or bit
+                                        detonationQueue[queueTail++] = packed
+                                    }
+                                } else {
+                                    neutralizeCore(r, c, elapsedSec)
+                                }
+                            } else {
+                                cell.coreIntegrity = CoreIntegrity.CRACKED
+                                if ((crackedMask and bit) == 0L) {
+                                    crackedMask = crackedMask or bit
+                                    crackedList.add(cell)
+                                }
                             }
                         }
                     } else if (cell.isFilled && !cell.isCore && cell.blockColor == 9) {
@@ -410,7 +462,7 @@ class AdventureBoardManager(private val eventListener: AdventureEventListener) {
     }
 
     fun onMoveCommitted(elapsedSec: Int) {
-        movesRemaining--
+        movesRemaining = (movesRemaining - 1).coerceAtLeast(0)
         if (activeBlueprint?.sectorId == 2) {
             for (r in 0 until 8) {
                 for (c in 0 until 8) {
@@ -453,6 +505,10 @@ class AdventureBoardManager(private val eventListener: AdventureEventListener) {
         eventListener.onSlagTransmutationTriggered(r, c, listOf(cell))
     }
 
+    fun resetDefeatState() {
+        isDefeatDispatched = false
+    }
+
     private fun triggerDefeat() {
         if (isDefeatDispatched || isVictoryDispatched) return
         isDefeatDispatched = true
@@ -471,17 +527,25 @@ class AdventureBoardManager(private val eventListener: AdventureEventListener) {
         }
     }
 
-    fun unlockCrimsonCiphers() {
+    fun unlockCrimsonCiphers(includeBossCore: Boolean = false) {
+        val bp = activeBlueprint
+        val isBossStage = bp != null && bp.levelNumber % 9 == 0
         var unlockedAny = false
         for (r in 0 until 8) {
             for (c in 0 until 8) {
                 val cell = grid[r][c]
                 if (cell.isCore && cell.isInvulnerable && cell.coreIntegrity != CoreIntegrity.DESTROYED) {
-                    cell.isInvulnerable = false
-                    if (cell.coreKind == CoreKind.CRIMSON_CIPHER_LOCKED) {
-                        cell.coreKind = CoreKind.CRIMSON_CIPHER_EXPOSED
+                    val isCenterBoss = isBossStage && r == 3 && c == 3
+                    if (isCenterBoss && !includeBossCore && activeCoresRemaining > 1) {
+                        continue
                     }
-                    unlockedAny = true
+                    if (cell.coreKind == CoreKind.CRIMSON_CIPHER_LOCKED || includeBossCore) {
+                        cell.isInvulnerable = false
+                        if (cell.coreKind == CoreKind.CRIMSON_CIPHER_LOCKED) {
+                            cell.coreKind = CoreKind.CRIMSON_CIPHER_EXPOSED
+                        }
+                        unlockedAny = true
+                    }
                 }
             }
         }
@@ -490,11 +554,16 @@ class AdventureBoardManager(private val eventListener: AdventureEventListener) {
         }
     }
 
+    fun checkAndUnlockCiphers(comboStreak: Int, totalLines: Int) {
+        val sectorId = activeBlueprint?.sectorId ?: return
+        if ((comboStreak >= 2 || totalLines >= 2) && (sectorId == 3 || sectorId == 5)) {
+            unlockCrimsonCiphers(includeBossCore = false)
+        }
+    }
+
     fun onComboCommitted(comboStreak: Int, elapsedSec: Int) {
         maxStreakReached = maxOf(maxStreakReached, comboStreak)
-        if (comboStreak >= 2 && activeBlueprint?.sectorId == 3) {
-            unlockCrimsonCiphers()
-        }
+        checkAndUnlockCiphers(comboStreak, 0)
         val bp = activeBlueprint
         if (bp != null && bp.objective.type == ObjectiveType.SURGE_STREAK_TARGET) {
             checkVictoryConditions(elapsedSec)
@@ -573,5 +642,13 @@ class AdventureBoardManager(private val eventListener: AdventureEventListener) {
         activeCoresRemaining += spawned.size
         eventListener.onCoreWaveSpawned(spawned)
         eventListener.onCoreCountUpdated(activeCoresRemaining)
+    }
+
+    fun flushPendingWave2IfReady() {
+        val placements = pendingWave2Placements ?: return
+        val sectorId = pendingWave2SectorId ?: return
+        pendingWave2Placements = null
+        pendingWave2SectorId = null
+        spawnWave2(placements, sectorId)
     }
 }

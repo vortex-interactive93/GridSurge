@@ -36,7 +36,13 @@ class BossHudRenderer(private val density: Float) {
     private val pipPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val pipPath = Path()
 
-    fun renderBossHud(canvas: Canvas, anchorRect: RectF, bossState: BossBattleState, now: Long) {
+    fun renderBossHud(
+        canvas: Canvas,
+        anchorRect: RectF,
+        bossState: BossBattleState,
+        now: Long,
+        sectorId: Int = 1
+    ) {
         if (bossState.phase == BossPhase.DEFEATED) return
 
         val hudHeight = 22f * density
@@ -54,21 +60,32 @@ class BossHudRenderer(private val density: Float) {
 
         if (bossState.phase == BossPhase.SHIELDED) {
             val pulse = (sin(now / 120.0) * 0.5 + 0.5).toFloat()
-            borderPaint.color = Color.parseColor("#00E5FF")
-            fillPaint.color = Color.parseColor("#00B0FF")
+            val (accentHex, fillHex) = when (sectorId) {
+                2 -> "#FFD600" to "#FF6D00"
+                3 -> "#FF4081" to "#D500F9"
+                4 -> "#00FF66" to "#00C853"
+                5 -> "#EA80FC" to "#7C4DFF"
+                else -> "#00E5FF" to "#00B0FF"
+            }
+            val accentColorInt = Color.parseColor(accentHex)
+            val deadPipColorInt = (0x33 shl 24) or (accentColorInt and 0x00FFFFFF)
+            borderPaint.color = accentColorInt
+            fillPaint.color = Color.parseColor(fillHex)
             fillPaint.alpha = (160 + pulse * 95).toInt()
-            statusPaint.color = Color.parseColor("#00E5FF")
+            statusPaint.color = accentColorInt
 
             canvas.drawRoundRect(fillBounds, 4f * density, 4f * density, fillPaint)
             canvas.drawRoundRect(barBounds, 6f * density, 6f * density, borderPaint)
 
             canvas.drawText("${bossState.bossName} // SHIELDED", barBounds.left + (8f * density), barBounds.centerY() + (3.5f * density), textPaint)
             
+            val pylonIndices = bossState.initialPylonIndices.sorted().ifEmpty { listOf(9, 14, 49, 54) }
             val rightLabel = "PYLONS:"
-            val labelX = barBounds.right - (75f * density)
+            val pylonBlockWidth = statusPaint.measureText(rightLabel) + (4f * density) + ((pylonIndices.size - 1).coerceAtLeast(0) * 9f * density)
+            val labelX = barBounds.right - pylonBlockWidth - (8f * density)
+            statusPaint.textAlign = Paint.Align.LEFT
             canvas.drawText(rightLabel, labelX, barBounds.centerY() + (3.5f * density), statusPaint)
 
-            val pylonIndices = listOf(9, 14, 49, 54)
             val pylonStartX = labelX + statusPaint.measureText(rightLabel) + (4f * density)
 
             pylonIndices.forEachIndexed { i, idx ->
@@ -83,7 +100,7 @@ class BossHudRenderer(private val density: Float) {
                 pipPath.lineTo(pipX - 3.5f * density, pipY)
                 pipPath.close()
 
-                pipPaint.color = if (isAlive) Color.parseColor("#00E5FF") else Color.parseColor("#3300E5FF")
+                pipPaint.color = if (isAlive) accentColorInt else deadPipColorInt
                 pipPaint.style = Paint.Style.FILL
                 canvas.drawPath(pipPath, pipPaint)
 
@@ -106,8 +123,11 @@ class BossHudRenderer(private val density: Float) {
             canvas.drawRoundRect(barBounds, 6f * density, 6f * density, borderPaint)
 
             canvas.drawText("CORE VULNERABLE // STRIKE CENTER", barBounds.left + (8f * density), barBounds.centerY() + (3.5f * density), textPaint)
-            val hitsRemaining = (bossState.currentHp / 10).toInt()
-            canvas.drawText("BOSS INTEGRITY: [ ${2 - hitsRemaining} / 2 HITS ]", barBounds.right - (8f * density), barBounds.centerY() + (3.5f * density), statusPaint)
+            val totalHits = bossState.phase2MaxHits.coerceAtLeast(1)
+            val hitsRemaining = if (bossState.currentHp <= 0) 0 else ((bossState.currentHp * totalHits + 19) / 20).coerceIn(1, totalHits)
+            val hitsLanded = (totalHits - hitsRemaining).coerceIn(0, totalHits)
+            statusPaint.textAlign = Paint.Align.RIGHT
+            canvas.drawText("BOSS INTEGRITY: [ $hitsLanded / $totalHits HITS ]", barBounds.right - (8f * density), barBounds.centerY() + (3.5f * density), statusPaint)
         }
     }
 }

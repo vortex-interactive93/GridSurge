@@ -2,6 +2,7 @@ package com.example.gridsurge.ui.quests
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.gridsurge.game.glitch.DailyGlitchCountdownManager
 import com.example.gridsurge.meta.PlayerProfileManager
 import com.example.gridsurge.meta.data.DailyMissionsRepository
 import com.example.gridsurge.meta.quests.DailyMission
@@ -41,6 +42,10 @@ class DailyMissionsViewModel(
     private val _missions = MutableStateFlow<List<DailyMission>>(emptyList())
     val missions: StateFlow<List<DailyMission>> = _missions.asStateFlow()
 
+    private val countdownFlow: Flow<String> = DailyGlitchCountdownManager
+        .createTickerFlow()
+        .map { (_, formatted) -> formatted }
+
     val operationsState: StateFlow<DailyOperationsState> = combine(
         combine(
             OperationsCatalog.DEFAULT_DIRECTIVES.map { directive ->
@@ -68,8 +73,11 @@ class DailyMissionsViewModel(
                     MilestoneCacheState(tier = tier, isClaimed = claimed)
                 }
             }
-        ) { milestonesArray -> milestonesArray.toList() }
-    ) { directivesList, milestoneStatesList ->
+        ) { milestonesArray -> milestonesArray.toList() },
+        countdownFlow.onStart {
+            emit(DailyGlitchCountdownManager.formatDurationHms(DailyGlitchCountdownManager.getMillisUntilNextUtcMidnight()))
+        }
+    ) { directivesList, milestoneStatesList, formattedCountdown ->
         val totalOpsPoints = directivesList
             .filter { it.status == DirectiveStatus.CLAIMED }
             .sumOf { it.rewardPoints }
@@ -78,7 +86,7 @@ class DailyMissionsViewModel(
         DailyOperationsState(
             currentOpsPoints = totalOpsPoints,
             maxOpsPoints = 100,
-            resetCountdownFormatted = "08:14:22",
+            resetCountdownFormatted = formattedCountdown,
             directives = directivesList,
             milestoneStates = milestoneStatesList
         )
@@ -88,13 +96,18 @@ class DailyMissionsViewModel(
         initialValue = DailyOperationsState(
             currentOpsPoints = 0,
             maxOpsPoints = 100,
-            resetCountdownFormatted = "08:14:22",
+            resetCountdownFormatted = DailyGlitchCountdownManager.formatDurationHms(
+                DailyGlitchCountdownManager.getMillisUntilNextUtcMidnight()
+            ),
             directives = OperationsCatalog.DEFAULT_DIRECTIVES,
             milestoneStates = OperationsCatalog.DEFAULT_MILESTONES
         )
     )
 
     init {
+        viewModelScope.launch {
+            repository.ensureDailyResetIfNeeded()
+        }
         loadMissions()
     }
 
@@ -158,8 +171,9 @@ class DailyMissionsViewModel(
             }
 
             try {
-                repository.setMissionClaimed(missionId, true)
-                profileManager.addStarCurrency(mission.starReward)
+                if (repository.tryClaimOnce(missionId)) {
+                    profileManager.addStarCurrency(mission.starReward)
+                }
             } finally {
                 claimMutex.withLock {
                     _inFlightClaims.update { it - missionId }
@@ -180,8 +194,9 @@ class DailyMissionsViewModel(
             }
 
             try {
-                repository.setMissionClaimed(directiveId, true)
-                profileManager.addStarCurrency(directive.rewardStars)
+                if (repository.tryClaimOnce(directiveId)) {
+                    profileManager.addStarCurrency(directive.rewardStars)
+                }
             } finally {
                 claimMutex.withLock {
                     _inFlightClaims.update { it - directiveId }
@@ -190,10 +205,43 @@ class DailyMissionsViewModel(
         }
     }
 
+    fun claimAllReadyOperations() {
+        val readyList = operationsState.value.directives.filter { it.status == DirectiveStatus.READY_TO_CLAIM }
+        if (readyList.isEmpty()) return
+
+        viewModelScope.launch {
+            var totalStarsEarned = 0
+            for (directive in readyList) {
+                val acquired = claimMutex.withLock {
+                    if (_inFlightClaims.value.contains(directive.id)) false
+                    else {
+                        _inFlightClaims.update { it + directive.id }
+                        true
+                    }
+                }
+                if (!acquired) continue
+                try {
+                    if (repository.tryClaimOnce(directive.id)) {
+                        totalStarsEarned += directive.rewardStars
+                    }
+                } finally {
+                    claimMutex.withLock {
+                        _inFlightClaims.update { it - directive.id }
+                    }
+                }
+            }
+            if (totalStarsEarned > 0) {
+                profileManager.addStarCurrency(totalStarsEarned)
+            }
+        }
+    }
+
     fun claimMilestoneConduit(tier: MilestoneTier) {
         val milestoneKey = "milestone_${tier.name.lowercase()}"
         val currentState = operationsState.value
         if (currentState.currentOpsPoints < tier.targetPoints) return
+        val alreadyClaimed = currentState.milestoneStates.firstOrNull { it.tier == tier }?.isClaimed == true
+        if (alreadyClaimed) return
 
         viewModelScope.launch {
             claimMutex.withLock {
@@ -202,8 +250,9 @@ class DailyMissionsViewModel(
             }
 
             try {
-                repository.setMissionClaimed(milestoneKey, true)
-                profileManager.addStarCurrency(tier.starReward)
+                if (repository.tryClaimOnce(milestoneKey)) {
+                    profileManager.addStarCurrency(tier.starReward)
+                }
             } finally {
                 claimMutex.withLock {
                     _inFlightClaims.update { it - milestoneKey }
@@ -218,8 +267,20 @@ class DailyMissionsViewModel(
         if (!allClaimed) return
 
         viewModelScope.launch {
-            repository.setMissionClaimed("daily_crate", true)
-            profileManager.addStarCurrency(200)
+            claimMutex.withLock {
+                if (_inFlightClaims.value.contains("daily_crate")) return@launch
+                _inFlightClaims.update { it + "daily_crate" }
+            }
+
+            try {
+                if (repository.tryClaimOnce("daily_crate")) {
+                    profileManager.addStarCurrency(200)
+                }
+            } finally {
+                claimMutex.withLock {
+                    _inFlightClaims.update { it - "daily_crate" }
+                }
+            }
         }
     }
 }

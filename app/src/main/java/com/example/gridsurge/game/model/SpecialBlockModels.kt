@@ -36,9 +36,9 @@ object SpecialBlockRegistry {
 
     val NOVA_CORE = SpecialBlockDefinition(
         type = SpecialBlockType.NOVA_CORE_EXPLOSION,
-        name = "SUPERCHARGED NOVA CORE",
-        drawableRes = R.drawable.hud_nova_core_supercharged,
-        primaryColor = 0xFF00E5FF.toInt()
+        name = "ABYSSAL NOVA",
+        drawableRes = R.drawable.skin_catalyst_supernova_block,
+        primaryColor = 0xFFFF0055.toInt()
     )
 
     fun getDrawableForSpecialType(type: SpecialBlockType): Int {

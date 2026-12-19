@@ -109,7 +109,7 @@ object SkillIntelRegistry {
                 iconRes = R.drawable.ic_aug_warp_injector,
                 minSectorRequired = 1
             ),
-            tacticalGuideText = "Fills your Phase Resonance meter 50% faster on every line clear, allowing you to charge and deploy the 3x3 Nova Core Supercharged ability twice as often!"
+            tacticalGuideText = "Fills your Relic Energy meter 50% faster on every line clear, allowing you to charge and deploy your equipped Relic ability much more often!"
         ),
         SkillIntelDetail(
             augment = NeuralAugment(
@@ -119,9 +119,9 @@ object SkillIntelRegistry {
                 description = "Hazard slag and toxic slime cannot spread to adjacent cells.",
                 rarity = AugmentRarity.LEGENDARY,
                 iconRes = R.drawable.ic_aug_corrosion_shield,
-                minSectorRequired = 3
+                minSectorRequired = 4
             ),
-            tacticalGuideText = "Provides complete immunity to hazard slag and toxic bio-slime spreading in Sectors 2, 4, and Boss stages, locking hazards strictly in place."
+            tacticalGuideText = "Provides complete immunity to toxic bio-slime and hazard slag spreading in Sector 4 and beyond, locking hazards strictly in place."
         )
     )
 }

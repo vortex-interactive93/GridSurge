@@ -28,6 +28,8 @@ object BitboardFeasibilityEngine {
      * Checks if a shape fits anywhere on the board using bitwise operations.
      */
     fun canPlaceShape(boardMask: ULong, shapeOffsets: List<PolyOffset>): Boolean {
+        if (shapeOffsets.isEmpty()) return false
+
         // Find top-left relative bounds
         val minX = shapeOffsets.minOf { it.x }
         val minY = shapeOffsets.minOf { it.y }

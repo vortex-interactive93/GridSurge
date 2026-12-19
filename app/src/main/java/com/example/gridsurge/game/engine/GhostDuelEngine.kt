@@ -1,6 +1,11 @@
 package com.example.gridsurge.game.engine
 
 import android.util.Log
+import com.example.gridsurge.audio.SfxManager
+import com.example.gridsurge.audio.SfxType
+import com.example.gridsurge.game.clash.model.IncomingSabotageThreat
+import com.example.gridsurge.game.clash.model.SabotageStatus
+import com.example.gridsurge.game.clash.model.SabotageType
 import com.example.gridsurge.game.replay.MatchReplayData
 import kotlinx.coroutines.*
 
@@ -61,11 +66,14 @@ class GhostDuelEngine(
     }
 
     private fun concludeMatchByTimeExpiry() {
+        if (!isDuelActive) return
+        matchSecondsRemaining = 0
+        onTimerTick(0)
         isDuelActive = false
         duelJob?.cancel()
         val pScore = playerScoreProvider?.invoke() ?: 0L
         scope.launch(Dispatchers.Main) {
-            onDuelFinished(pScore >= rivalScore, pScore, rivalScore)
+            onDuelFinished(pScore > rivalScore && pScore > 0L, pScore, rivalScore)
         }
     }
 
@@ -104,6 +112,30 @@ class GhostDuelEngine(
         startGhostLoop()
     }
 
+    var incomingThreat = IncomingSabotageThreat()
+
+    fun triggerIncomingSabotage(
+        type: SabotageType,
+        slot: Int = -1
+    ) {
+        incomingThreat = IncomingSabotageThreat(
+            type = type,
+            timeRemainingMs = type.warningWindowMs,
+            targetSlot = slot,
+            status = SabotageStatus.TELEGRAPHING
+        )
+    }
+
+    fun evaluateSabotageCounter(linesCleared: Int): Boolean {
+        if (incomingThreat.isCounterable && linesCleared > 0) {
+            incomingThreat.status = SabotageStatus.DEFUSED
+            incomingThreat.timeRemainingMs = 0L
+            SfxManager.playSfx(SfxType.CORE_SHATTER, overridePitch = 1.5f)
+            return true // Threat neutralized before impact + award +500 PTS Clutch Defuse bounty!
+        }
+        return false
+    }
+
     /**
      * Receives live opponent action from Supabase Realtime broadcast.
      */
@@ -124,7 +156,7 @@ class GhostDuelEngine(
         evaluateLead(myScore)
 
         if (isTko) {
-            concludeMatch(myScore)
+            concludeMatchWithVictory(myScore)
         }
     }
 
@@ -137,6 +169,7 @@ class GhostDuelEngine(
         isLiveMultiplayer = false
         lastPlayerLeadState = null
         activeRivalReplay = null
+        incomingThreat = IncomingSabotageThreat()
         onRivalScoreUpdated(0L)
         onTimerTick(initialSeconds)
     }
@@ -204,6 +237,8 @@ class GhostDuelEngine(
                         onRivalMoveLog?.invoke(rivalScore, rivalCombo)
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("GhostDuelEngine", "Error in ghost loop", e)
             }
@@ -221,6 +256,7 @@ class GhostDuelEngine(
     }
 
     fun concludeMatch(playerScore: Long) {
+        if (!isDuelActive) return
         isDuelActive = false
         duelJob?.cancel()
         val isWinner = playerScore > rivalScore
@@ -230,6 +266,7 @@ class GhostDuelEngine(
     }
 
     fun concludeMatchWithDefeat(playerScore: Long) {
+        if (!isDuelActive) return
         isDuelActive = false
         duelJob?.cancel()
         scope.launch(Dispatchers.Main) {
@@ -238,6 +275,7 @@ class GhostDuelEngine(
     }
 
     fun concludeMatchWithVictory(playerScore: Long) {
+        if (!isDuelActive) return
         isDuelActive = false
         duelJob?.cancel()
         scope.launch(Dispatchers.Main) {

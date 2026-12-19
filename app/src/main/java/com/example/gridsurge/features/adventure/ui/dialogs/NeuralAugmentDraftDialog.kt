@@ -25,6 +25,8 @@ import com.example.gridsurge.features.adventure.model.NeuralAugment
 import com.example.gridsurge.audio.SfxManager
 import com.example.gridsurge.audio.SfxType
 import com.example.gridsurge.ui.CyberChamferShape
+import com.example.gridsurge.ui.modifiers.agslHoloSurface
+import com.example.gridsurge.ui.modifiers.cyberBorderGlow
 
 @Composable
 fun NeuralAugmentDraftDialog(
@@ -45,10 +47,16 @@ fun NeuralAugmentDraftDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth(0.95f)
-                    .background(
-                        brush = Brush.verticalGradient(listOf(Color(0xFF0A1322), Color(0xFF030712))),
-                        shape = CyberChamferShape
+                    .cyberBorderGlow(
+                        colors = listOf(Color(0xFF00E5FF), Color(0xFF7C4DFF)),
+                        strokeWidth = 2.dp,
+                        cornerRadius = 16.dp
                     )
+                    .clip(CyberChamferShape)
+                    .background(
+                        brush = Brush.verticalGradient(listOf(Color(0xFF0A1322), Color(0xFF030712)))
+                    )
+                    .agslHoloSurface(Color(0xFF00E5FF))
                     .border(1.5.dp, Color(0xFF00E5FF), CyberChamferShape)
                     .padding(20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally

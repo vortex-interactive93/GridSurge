@@ -1,5 +1,7 @@
 package com.example.gridsurge.settings.model
 
+import com.example.gridsurge.BuildConfig
+
 enum class FrameRateTarget(val fps: Int, val label: String) {
     FPS_60(60, "60 FPS // BALANCED"),
     FPS_120(120, "120 FPS // ULTRA FLUID")
@@ -11,9 +13,10 @@ data class SystemConfigurationState(
     val voxVolume: Float = 0.90f,
     val isHapticsEnabled: Boolean = true,
     val isScreenShakeEnabled: Boolean = true,
+    val isReducedFlashEnabled: Boolean = false,
     val targetFrameRate: FrameRateTarget = FrameRateTarget.FPS_120,
     val agentCallsign: String = "AGENT_881",
-    val buildVersion: String = "GS-PROD-V1.4.2-B142",
+    val buildVersion: String = "GS-PROD-V${BuildConfig.VERSION_NAME}-B${BuildConfig.VERSION_CODE}",
     val isDirty: Boolean = false
 )
 

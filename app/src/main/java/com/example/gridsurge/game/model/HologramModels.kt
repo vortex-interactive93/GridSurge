@@ -133,6 +133,12 @@ class DragState {
     var colsToClearMask: Int = 0
     var totalLines: Int = 0
 
+    // Projected score & combo readout for live pre-drop badge (Zero GC allocation)
+    var projectedPoints: Int = 0
+    var projectedComboStreak: Int = 0
+    var projectedComboMultiplier: Int = 1
+    var projectedIsFeverMultiplier: Boolean = false
+
     // Isolated buffer storing [row0, col0, row1, col1, ...] (Zero GC allocation)
     val projectedCoords = IntArray(32)
     var projectedCount: Int = 0
@@ -158,6 +164,10 @@ class DragState {
         colsToClearMask = 0
         totalLines = 0
         isValidPlacement = false
+        projectedPoints = 0
+        projectedComboStreak = 0
+        projectedComboMultiplier = 1
+        projectedIsFeverMultiplier = false
     }
 
     fun reset() {

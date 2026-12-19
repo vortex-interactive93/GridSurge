@@ -1,6 +1,8 @@
 package com.example.gridsurge.ui.glitch
 
 import android.app.Activity
+import android.graphics.RuntimeShader
+import android.os.Build
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -17,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -33,8 +36,13 @@ import com.example.gridsurge.game.glitch.DailyGlitchCountdownManager
 import com.example.gridsurge.game.glitch.DailyGlitchTier
 import com.example.gridsurge.game.glitch.DailyGlitchUiState
 import com.example.gridsurge.game.glitch.DailyLeaderboardEntry
+import com.example.gridsurge.game.glitch.model.DailyGlitchMutator
+import com.example.gridsurge.game.glitch.model.DailySeedMetadata
+import com.example.gridsurge.game.render.shaders.CyberSkinShaders
 import com.example.gridsurge.ui.CyberActionButton
 import com.example.gridsurge.ui.CyberChamferShape
+import com.example.gridsurge.ui.theme.ChakraPetchFontFamily
+import com.example.gridsurge.ui.theme.OrbitronFontFamily
 
 private val NeonGlitchGreen = Color(0xFF00FF66)
 private val NeonGlitchRed = Color(0xFFFF0055)
@@ -68,10 +76,34 @@ fun DailyGlitchEntryDialog(
         ),
         label = "bioPulse"
     )
+    val nebulaTimeSec by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 62.8318f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(14000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "entryNebulaTime"
+    )
+    val nebulaShader = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching { RuntimeShader(CyberSkinShaders.GLITCH_MODAL_NEBULA_AGSL) }.getOrNull()
+        } else null
+    }
+    val nebulaBrush = remember(nebulaShader) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && nebulaShader != null) {
+            ShaderBrush(nebulaShader)
+        } else null
+    }
+
+    val isAdShowing by AdManager.isAdShowing.collectAsState()
 
     Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        onDismissRequest = { if (!isAdShowing) onDismiss() },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = !isAdShowing
+        )
     ) {
         Box(
             modifier = Modifier
@@ -108,6 +140,21 @@ fun DailyGlitchEntryDialog(
                             colors = listOf(Color(0xFF07120D), Color(0xFF03070E))
                         )
                     )
+
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        nebulaShader != null &&
+                        nebulaBrush != null &&
+                        w > 1f &&
+                        h > 1f
+                    ) {
+                        nebulaShader.setFloatUniform("uResolution", w, h)
+                        nebulaShader.setFloatUniform("uTime", nebulaTimeSec)
+                        nebulaShader.setFloatUniform("uPrimaryColor", NeonGlitchGreen.red, NeonGlitchGreen.green, NeonGlitchGreen.blue)
+                        nebulaShader.setFloatUniform("uSecondaryColor", NeonCyan.red, NeonCyan.green, NeonCyan.blue)
+                        clipPath(framePath) {
+                            drawRect(brush = nebulaBrush)
+                        }
+                    }
 
                     drawPath(
                         path = framePath,
@@ -149,13 +196,14 @@ fun DailyGlitchEntryDialog(
                                 color = NeonGlitchGreen,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = ChakraPetchFontFamily,
                                 letterSpacing = 2.sp
                             )
                             Text(
                                 text = "DAILY GLITCH",
                                 color = Color.White,
-                                fontSize = 24.sp,
+                                fontSize = 23.sp,
+                                fontFamily = OrbitronFontFamily,
                                 fontWeight = FontWeight.Black,
                                 letterSpacing = 1.sp
                             )
@@ -168,29 +216,72 @@ fun DailyGlitchEntryDialog(
                                 color = Color(0xFF7E8B9B),
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.Monospace
+                                fontFamily = ChakraPetchFontFamily
                             )
                             Text(
                                 text = countdownText,
                                 color = NeonGlitchGreen.copy(alpha = bioPulseAlpha),
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Black,
-                                fontFamily = FontFamily.Monospace
+                                fontFamily = OrbitronFontFamily
                             )
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(14.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
 
                     // Seed & Rules Tag
                     Text(
                         text = "${uiState.seedDateFormatted} • EQUAL SEED MATRIX",
                         color = Color(0xFF8FA3BF),
                         fontSize = 10.sp,
-                        fontFamily = FontFamily.Monospace
+                        fontFamily = ChakraPetchFontFamily
                     )
 
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color(0x6606131C), CyberChamferShape)
+                            .border(0.8.dp, NeonCyan.copy(alpha = 0.45f), CyberChamferShape)
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = "STUN: Place adjacent (+1 turn)  •  PURGE: Line-clear 25 catalysts",
+                            color = NeonCyan,
+                            fontSize = 9.5.sp,
+                            fontFamily = ChakraPetchFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    val dailyMutator = remember(uiState.seedDateFormatted) {
+                        DailyGlitchMutator.forSeed(DailySeedMetadata.currentUtc().seedNumeric)
+                    }
+                    val mutatorColor = Color(dailyMutator.colorInt)
+                    val mutatorTextColor = androidx.compose.ui.graphics.lerp(mutatorColor, Color.White, 0.32f)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(mutatorColor.copy(alpha = 0.14f), CyberChamferShape)
+                            .border(0.8.dp, mutatorColor.copy(alpha = 0.65f), CyberChamferShape)
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = "TODAY'S PROTOCOL // ${dailyMutator.displayName}: ${dailyMutator.description}",
+                            color = mutatorTextColor,
+                            fontSize = 9.5.sp,
+                            fontFamily = ChakraPetchFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
 
                     // Ticket Status Card
                     DailyGlitchTicketCard(
@@ -242,25 +333,49 @@ fun DailyGlitchEntryDialog(
                             .padding(8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        items(uiState.leaderboardPreview) { entry ->
-                            LeaderboardRowItem(entry = entry)
-                        }
-
-                        if (uiState.userEntry != null && uiState.leaderboardPreview.none { it.isCurrentUser }) {
+                        if (uiState.leaderboardPreview.isEmpty()) {
                             item {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(vertical = 4.dp),
+                                        .padding(vertical = 24.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
-                                        text = "• • •",
-                                        color = Color(0xFF475569),
-                                        fontSize = 12.sp
+                                        text = if (uiState.isLoadingLeaderboard) {
+                                            "SYNCING SECTOR LEADERBOARD..."
+                                        } else {
+                                            "BE THE FIRST TO LOG A RUN TODAY"
+                                        },
+                                        color = if (uiState.isLoadingLeaderboard) NeonCyan else Color(0xFF8FA3BF),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFamily = FontFamily.Monospace,
+                                        letterSpacing = 1.sp
                                     )
                                 }
-                                LeaderboardRowItem(entry = uiState.userEntry)
+                            }
+                        } else {
+                            items(uiState.leaderboardPreview) { entry ->
+                                LeaderboardRowItem(entry = entry)
+                            }
+
+                            if (uiState.userEntry != null && uiState.leaderboardPreview.none { it.isCurrentUser }) {
+                                item {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 4.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = "• • •",
+                                            color = Color(0xFF475569),
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                    LeaderboardRowItem(entry = uiState.userEntry)
+                                }
                             }
                         }
                     }

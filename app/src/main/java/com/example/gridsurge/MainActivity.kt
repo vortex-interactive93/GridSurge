@@ -11,6 +11,8 @@ import com.example.gridsurge.audio.BgmManager
 import com.example.gridsurge.audio.SfxManager
 import com.example.gridsurge.audio.VoicePackId
 import com.example.gridsurge.billing.BillingManager
+import com.example.gridsurge.friends.data.FriendsRepository
+import com.example.gridsurge.friends.model.FriendDeepLinkHolder
 import com.example.gridsurge.game.util.DisplayMetricsPreloader
 import com.example.gridsurge.meta.PlayerProfileManager
 import com.example.gridsurge.meta.SkinThemeManager
@@ -22,17 +24,22 @@ import com.example.gridsurge.ui.theme.GridSurgeTheme
 import com.example.gridsurge.ui.util.ImmersiveModeHelper
 
 class MainActivity : ComponentActivity() {
+    private lateinit var profileManager: PlayerProfileManager
+
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+
+        profileManager = PlayerProfileManager(applicationContext)
+
         handleIncomingAuth(intent)
         ImmersiveModeHelper.enableImmersiveStickyMode(this)
         SkinThemeManager.init(this)
         SfxManager.initialize(this)
         SettingsManager.getInstance(this)
         AdManager.initialize(this)
-        BillingManager.initialize(this, PlayerProfileManager(this))
+        BillingManager.initialize(this, profileManager)
         DisplayMetricsPreloader.prewarm(this)
         
         // Restore user's customized Announcer Pack
@@ -45,7 +52,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             GridSurgeTheme {
-                NavigationRoot()
+                NavigationRoot(profileManager = profileManager)
             }
         }
     }
@@ -58,6 +65,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         BgmManager.resume()
+        BillingManager.onActivityResumed()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -68,6 +76,12 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIncomingAuth(intent: Intent?) {
         intent?.data?.let { uri ->
+            if (uri.scheme.equals("gridsurge", ignoreCase = true) && uri.host.equals("add", ignoreCase = true)) {
+                FriendsRepository.extractTerminalIdFromDeepLink(uri.toString())?.let { code ->
+                    FriendDeepLinkHolder.stage(code)
+                }
+                return
+            }
             if (SupabaseClientProvider.isConfigured) {
                 try {
                     SupabaseClientProvider.client.handleDeeplinks(intent)

@@ -44,18 +44,19 @@ data class MatchReplayEnvelope(
 @Serializable
 @Immutable
 data class CloudLeaderboardEntry(
-    @SerialName("rank") val rank: Int = 0,
+    @kotlinx.serialization.Transient val rank: Int = 0,
     @SerialName("user_id") val userId: String = "",
     @SerialName("callsign") val callsign: String = "",
     @SerialName("score") val score: Long = 0L,
     @SerialName("waves_or_lines") val wavesOrLines: Int = 0,
     @SerialName("mode") val mode: String = "",
     @SerialName("tier") val tier: String = "BRONZE",
-    @SerialName("created_at") val timestampUtc: Long = 0L,
+    @SerialName("week_id") val weekId: String = "",
+    @kotlinx.serialization.Transient val timestampUtc: Long = 0L,
     @SerialName("verified") val verified: Boolean = false,
-    @SerialName("title") val title: String = "",
-    @SerialName("badge_res_id") val badgeResId: Int = 0,
-    val isCurrentUser: Boolean = false
+    @kotlinx.serialization.Transient val title: String = "",
+    @kotlinx.serialization.Transient val badgeResId: Int = 0,
+    @kotlinx.serialization.Transient val isCurrentUser: Boolean = false
 ) {
     val parsedTier: DailyGlitchTier
         get() = try {
@@ -63,6 +64,11 @@ data class CloudLeaderboardEntry(
         } catch (e: Exception) {
             DailyGlitchTier.BRONZE
         }
+}
+
+enum class LeaderboardScopeFilter(val label: String) {
+    GLOBAL("GLOBAL"),
+    FRIENDS("FRIENDS")
 }
 
 sealed interface LeaderboardSyncState {

@@ -14,10 +14,11 @@ object StarRatingEvaluator {
         // Star 1: Primary Directive Completed
         val star1 = telemetry.isObjectiveCompleted
 
-        // Star 2: Tactical Efficiency (Move Budget OR Speed Benchmark)
+        // Star 2: Tactical Efficiency (Moves Budget if specified, else Time Limit)
+        val isMovesBased = benchmark.moveBudgetStar2 > 0
         val moveQualified = telemetry.movesUsed <= benchmark.moveBudgetStar2
         val timeQualified = telemetry.elapsedSeconds <= benchmark.timeLimitSecStar2
-        val star2 = star1 && (moveQualified || timeQualified)
+        val star2 = star1 && (if (isMovesBased) moveQualified else timeQualified)
 
         // Star 3: Stage Mastery Feat
         val feat = benchmark.masteryFeat
@@ -33,10 +34,11 @@ object StarRatingEvaluator {
         val starCount = (if (star1) 1 else 0) + (if (star2) 1 else 0) + (if (star3) 1 else 0)
 
         val star2DetailText = if (star2) {
-            if (moveQualified) "${telemetry.movesUsed} / ${benchmark.moveBudgetStar2} Moves (Secured)"
+            if (isMovesBased) "${telemetry.movesUsed} / ${benchmark.moveBudgetStar2} Moves (Secured)"
             else "${telemetry.elapsedSeconds}s / ${benchmark.timeLimitSecStar2}s (Secured)"
         } else {
-            "${telemetry.movesUsed} Moves / ${telemetry.elapsedSeconds}s (Target: ≤${benchmark.moveBudgetStar2} Moves or <${benchmark.timeLimitSecStar2}s)"
+            if (isMovesBased) "${telemetry.movesUsed} Moves (Target: ≤${benchmark.moveBudgetStar2} Moves)"
+            else "${telemetry.elapsedSeconds}s (Target: <${benchmark.timeLimitSecStar2}s)"
         }
 
         val star3DetailText = when (feat.featType) {

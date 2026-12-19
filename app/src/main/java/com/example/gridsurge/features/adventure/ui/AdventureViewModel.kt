@@ -70,7 +70,8 @@ class AdventureViewModel(
                     val updatedSectorRecords = AdventureCatalog.SECTORS.associate { sector ->
                         val sectorStars = sector.levels.sumOf { progressMap[it.levelNumber]?.starsEarned ?: 0 }
                         val bossDefeated = progressMap[sector.levels.lastOrNull { it.isBossLevel }?.levelNumber]?.isCompleted ?: false
-                        val isClaimed = (sector.sectorId in claimedSectors) || (current.sectorRecords[sector.sectorId]?.isRelicClaimed == true)
+                        val hasAllThreeStars = sector.levels.all { (progressMap[it.levelNumber]?.starsEarned ?: 0) >= 3 }
+                        val isClaimed = hasAllThreeStars && ((sector.sectorId in claimedSectors) || (current.sectorRecords[sector.sectorId]?.isRelicClaimed == true))
                         
                         sector.sectorId to SectorProgressRecord(
                             sectorNumber = sector.sectorId,
@@ -132,6 +133,15 @@ class AdventureViewModel(
      */
     fun claimSectorRelic(relic: RelicSpec) {
         viewModelScope.launch {
+            val currentSector = AdventureCatalog.SECTORS.firstOrNull { it.sectorId == relic.sectorNumber }
+            val progressMap = _uiState.value.baseMapState.progressMap
+            val hasAllThreeStars = currentSector?.levels?.all { level ->
+                (progressMap[level.levelNumber]?.starsEarned ?: 0) >= 3
+            } ?: false
+            if (!hasAllThreeStars) {
+                return@launch
+            }
+
             // 1. Grant profile rewards
             profileManager.unlockTitle(relic.rewardTitle)
             profileManager.setActiveTitle(relic.rewardTitle)

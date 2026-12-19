@@ -25,7 +25,7 @@ fun StudioSplashScreen(
 ) {
     val logoScale = remember { Animatable(0.90f) }
     val logoAlpha = remember { Animatable(0.0f) }
-    val screenAlpha = remember { Animatable(1.0f) }
+    var hasFinished by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         // Play startup atmospheric swell
@@ -48,23 +48,25 @@ fun StudioSplashScreen(
             )
         }
 
-        // 2. Hold presentation on pure black (700ms)
+        // 2. Hold presentation on pure black
         delay(1200L)
 
-        // 3. Smooth exit fade into Main Menu
-        screenAlpha.animateTo(
+        // 3. Fade out logo only on solid black so transition never flashes behind screens
+        logoAlpha.animateTo(
             targetValue = 0.0f,
-            animationSpec = tween(durationMillis = 300, easing = FastOutLinearInEasing)
+            animationSpec = tween(durationMillis = 260, easing = FastOutLinearInEasing)
         )
 
-        onSplashFinished()
+        if (!hasFinished) {
+            hasFinished = true
+            onSplashFinished()
+        }
     }
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .alpha(screenAlpha.value)
-            .background(Color.Black), // Pure True Black (#000000)
+            .background(Color.Black), // Pure True Black (#000000) stays opaque through handoff
         contentAlignment = Alignment.Center
     ) {
         // Studio Emblem & Typography

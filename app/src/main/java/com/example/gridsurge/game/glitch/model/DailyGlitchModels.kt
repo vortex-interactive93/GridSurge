@@ -21,7 +21,7 @@ data class GlitchLiveTelemetry(
     val systemPurity: Float = 1.0f, // 1.0f down to 0.0f
     val status: GlitchSessionStatus = GlitchSessionStatus.CONTAINMENT_ACTIVE,
     val meltdownCountdownSeconds: Float = 3.0f,
-    val seedDateKey: String = "2026-09-10",
+    val seedDateKey: String = DailySeedMetadata.currentUtc().dateKey,
     val activeWave: Int = 1
 ) {
     val isCritical: Boolean get() = systemPurity <= 0.30f || status == GlitchSessionStatus.MELTDOWN_WARNING
@@ -54,10 +54,47 @@ data class GlitchVisorTelemetry(
     val catalystsPurged: Int = 0,
     val targetPurgeQuota: Int = 35,
     val systemPurity: Float = 1.0f, // 1.0f down to 0.0f
-    val seedDateKey: String = "2026-09-10",
+    val seedDateKey: String = DailySeedMetadata.currentUtc().dateKey,
     val activeWave: Int = 1,
-    val isCritical: Boolean = false
+    val isCritical: Boolean = false,
+    val activeMutator: DailyGlitchMutator = DailyGlitchMutator.forSeed(DailySeedMetadata.currentUtc().seedNumeric),
+    val topDailyScore: Long? = null
 )
+
+enum class DailyGlitchMutator(
+    val displayName: String,
+    val description: String,
+    val colorInt: Int
+) {
+    EMP_CASCADE(
+        displayName = "EMP CASCADE",
+        description = "Purging a catalyst stuns orthogonal neighbors",
+        colorInt = 0xFF00E5FF.toInt()
+    ),
+    CRYO_LOCK(
+        displayName = "CRYO LOCK",
+        description = "Adjacency stuns grant +2 turns instead of +1",
+        colorInt = 0xFF00FF66.toInt()
+    ),
+    OVERCLOCKED_CORE(
+        displayName = "OVERCLOCKED",
+        description = "Multi-line clears restore +12% Purity & 1.5x purge bonus",
+        colorInt = 0xFFFFD600.toInt()
+    ),
+    HIGH_VOLTAGE(
+        displayName = "HIGH VOLTAGE",
+        description = "2-turn catalysts, +500 bonus pts per purge",
+        colorInt = 0xFFFF0055.toInt()
+    );
+
+    companion object {
+        fun forSeed(seedNumeric: Long): DailyGlitchMutator {
+            val all = entries
+            val idx = ((seedNumeric % all.size) + all.size).toInt() % all.size
+            return all[idx]
+        }
+    }
+}
 
 data class OscilloscopePoint(
     var x: Float = 0f,
@@ -118,7 +155,10 @@ data class DailyGlitchDebriefState(
     val globalRank: Int?,
     val percentileTier: String,
     val starsAwarded: Int,
-    val isNewPersonalBest: Boolean = false
+    val isNewPersonalBest: Boolean = false,
+    val isContainmentComplete: Boolean = catalystsPurged >= 25,
+    val purityBonusPoints: Long = 0L,
+    val finalPurityPercent: Int = 0
 )
 
 enum class CatalystStatus(val initialTurns: Int, val diodeColor: Long) {

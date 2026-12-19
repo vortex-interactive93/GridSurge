@@ -19,10 +19,18 @@ class SupabaseClashRepository(
     private var combatChannel: RealtimeChannel? = null
     private var packetCollectorJob: Job? = null
     private var statusCollectorJob: Job? = null
+    private var emoteCollectorJob: Job? = null
+    private var handshakeCollectorJob: Job? = null
+    private var opponentWatchdogJob: Job? = null
+    private var heartbeatSenderJob: Job? = null
 
     @Volatile private var isChannelReady = false
     @Volatile private var currentLocalUserId = ""
     @Volatile private var pendingMovePacket: JsonObject? = null
+    @Volatile private var pendingHandshakePacket: JsonObject? = null
+    @Volatile private var lastRemoteActivityMs = 0L
+    @Volatile private var hasReceivedRemoteSignal = false
+    @Volatile private var hasReportedOpponentDrop = false
 
     var onRemoteCombatReceived: ((LiveCombatPacket) -> Unit)? = null
     var onRemoteEmoteReceived: ((emoteId: String) -> Unit)? = null
@@ -37,7 +45,7 @@ class SupabaseClashRepository(
         callsign: String,
         currentMmr: Int,
         avatarKey: String = "avatar_caucasian_male",
-        equippedBadges: String = "DECA_SURGE,GRID_NULLIFIER,FOUNDER",
+        equippedBadges: String = "",
         onSearching: (searchWindow: Int, elapsedSec: Int) -> Unit
     ): MatchFindResponse = withContext(Dispatchers.IO) {
         var elapsedSec = 0
@@ -58,22 +66,9 @@ class SupabaseClashRepository(
 
         Log.d(tag, ">>> Match search: user=$cleanUserId, callsign=$cleanCallsign, mmr=$currentMmr, avatar=$avatarKey")
 
-        while (isActive) {
-            val rawData = try {
-                SupabaseClientProvider.client.postgrest.rpc(
-                    function = "find_or_create_clash_match",
-                    parameters = buildJsonObject {
-                        put("p_player_id", cleanUserId)
-                        put("p_callsign", cleanCallsign)
-                        put("p_mmr", currentMmr)
-                        put("p_search_window", searchWindow)
-                        put("p_avatar_key", avatarKey)
-                        put("p_equipped_badges", equippedBadges)
-                    }
-                ).data
-            } catch (e: Throwable) {
-                Log.w(tag, "Extended RPC failed, trying legacy params: ${e.message}")
-                SupabaseClientProvider.client.postgrest.rpc(
+        try {
+            while (isActive) {
+                val rawData = SupabaseClientProvider.client.postgrest.rpc(
                     function = "find_or_create_clash_match",
                     parameters = buildJsonObject {
                         put("p_player_id", cleanUserId)
@@ -82,53 +77,54 @@ class SupabaseClashRepository(
                         put("p_search_window", searchWindow)
                     }
                 ).data
-            }
 
-            val json = JSONObject(rawData)
-            val status = json.optString("status")
+                val json = JSONObject(rawData)
+                val status = json.optString("status")
 
-            if (status == "MATCH_FOUND") {
-                val roomId = json.optString("room_id")
-                val sharedSeed = json.optLong("shared_seed")
-                val startEpochMs = json.optLong("start_epoch_ms")
-                val rivalId = json.optString("rival_id")
-                val rivalCallsign = json.optString("rival_callsign")
-                val rivalMmr = json.optInt("rival_mmr", currentMmr)
-                var rivalAvatarKey = json.optString("rival_avatar_key")
-                var rivalEquippedBadges = json.optString("rival_equipped_badges")
-
-                if (rivalId.isNotBlank() && (rivalAvatarKey.isBlank() || rivalEquippedBadges.isBlank())) {
-                    val fetched = SupabaseProfileRepository.fetchOpponentProfile(rivalId).getOrNull()
-                    if (fetched != null) {
-                        if (rivalAvatarKey.isBlank() && fetched.avatarId.isNotBlank()) {
-                            rivalAvatarKey = fetched.avatarId
-                        }
-                        if (rivalEquippedBadges.isBlank() && fetched.equippedBadges.isNotEmpty()) {
-                            rivalEquippedBadges = fetched.equippedBadges.joinToString(",")
-                        }
+                if (status == "MATCH_FOUND") {
+                    val roomId = json.optString("room_id")
+                    val sharedSeed = json.optLong("shared_seed")
+                    val startEpochMs = json.optLong("start_epoch_ms")
+                    val serverNowMs = json.optLong("server_now_ms", 0L)
+                    if (serverNowMs > 0L) {
+                        com.example.gridsurge.game.blitz.WeeklyCycleManager.calibrateServerTime(serverNowMs)
                     }
+                    val rivalId = json.optString("rival_id")
+                    val rivalCallsign = json.optString("rival_callsign")
+                    val rivalMmr = json.optInt("rival_mmr", currentMmr)
+                    val rivalAvatarKey = json.optString("rival_avatar_key")
+                    val rivalEquippedBadges = json.optString("rival_equipped_badges")
+
+                    Log.d(tag, ">>> MATCH FOUND: room=$roomId, rival=$rivalCallsign, serverNow=$serverNowMs, startEpoch=$startEpochMs")
+                    return@withContext MatchFindResponse(
+                        status = "MATCH_FOUND",
+                        room_id = roomId,
+                        shared_seed = sharedSeed,
+                        start_epoch_ms = startEpochMs,
+                        server_now_ms = serverNowMs,
+                        rival_id = rivalId,
+                        rival_callsign = rivalCallsign,
+                        rival_mmr = rivalMmr,
+                        rival_avatar_key = rivalAvatarKey.ifBlank { null },
+                        rival_equipped_badges = rivalEquippedBadges.ifBlank { null }
+                    )
                 }
 
-                Log.d(tag, ">>> MATCH FOUND: room=$roomId, rival=$rivalCallsign, avatar=$rivalAvatarKey")
-                return@withContext MatchFindResponse(
-                    status = "MATCH_FOUND",
-                    room_id = roomId,
-                    shared_seed = sharedSeed,
-                    start_epoch_ms = startEpochMs,
-                    rival_id = rivalId,
-                    rival_callsign = rivalCallsign,
-                    rival_mmr = rivalMmr,
-                    rival_avatar_key = rivalAvatarKey.ifBlank { null },
-                    rival_equipped_badges = rivalEquippedBadges.ifBlank { null }
-                )
+                withContext(Dispatchers.Main) { onSearching(searchWindow, elapsedSec) }
+                delay(1000L)
+                elapsedSec += 1
+                searchWindow = (60 + (elapsedSec * 6.0).toInt()).coerceAtMost(400)
             }
-
-            withContext(Dispatchers.Main) { onSearching(searchWindow, elapsedSec) }
-            delay(1200L)
-            elapsedSec += 1
-            searchWindow = (60 + (elapsedSec * 6.0).toInt()).coerceAtMost(400)
+        } catch (e: CancellationException) {
+            withContext(NonCancellable + Dispatchers.IO) {
+                cancelQueue(cleanUserId)
+            }
+            throw e
         }
 
+        withContext(NonCancellable + Dispatchers.IO) {
+            cancelQueue(cleanUserId)
+        }
         throw CancellationException("Matchmaking search aborted.")
     }
 
@@ -140,6 +136,10 @@ class SupabaseClashRepository(
             currentLocalUserId = userId
             isChannelReady = false
             pendingMovePacket = null
+            pendingHandshakePacket = null
+            lastRemoteActivityMs = System.currentTimeMillis()
+            hasReceivedRemoteSignal = false
+            hasReportedOpponentDrop = false
 
             val realtime = SupabaseClientProvider.client.realtime
 
@@ -179,21 +179,52 @@ class SupabaseClashRepository(
                                 Log.e(tag, "Failed flushing buffered packet: ${e.message}")
                             }
                         }
+                        pendingHandshakePacket?.let { bufferedHs ->
+                            pendingHandshakePacket = null
+                            Log.d(tag, ">>> [FLUSHING BUFFERED HANDSHAKE]: $bufferedHs")
+                            try {
+                                channel.broadcast(event = "HANDSHAKE_SYNC", message = bufferedHs)
+                            } catch (e: Throwable) {
+                                Log.e(tag, "Failed flushing buffered handshake: ${e.message}")
+                            }
+                        }
                     } else {
                         isChannelReady = false
                     }
                 }
             }
 
+            // Register all broadcast flows synchronously BEFORE channel.subscribe(...)
+            val combatFlow = channel.broadcastFlow<JsonObject>("COMBAT_SYNC")
+            val emoteFlow = channel.broadcastFlow<JsonObject>("EMOTE_SYNC")
+            val handshakeFlow = channel.broadcastFlow<JsonObject>("HANDSHAKE_SYNC")
+
             // Inbound Packet Collector (Raw JsonObject)
             packetCollectorJob?.cancel()
             packetCollectorJob = scope.launch(Dispatchers.IO) {
                 try {
                     Log.d(tag, ">>> Listening for COMBAT_SYNC broadcasts on $channelName...")
-                    channel.broadcastFlow<JsonObject>("COMBAT_SYNC").collect { rawJson ->
+                    combatFlow.collect { rawJson ->
                         Log.d(tag, ">>> [RAW BYTES RECEIVED]: $rawJson")
                         val senderId = rawJson["sender_id"]?.jsonPrimitive?.contentOrNull ?: ""
                         if (senderId == currentLocalUserId) {
+                            return@collect
+                        }
+
+                        lastRemoteActivityMs = System.currentTimeMillis()
+                        hasReceivedRemoteSignal = true
+
+                        if (rawJson["disconnect"]?.jsonPrimitive?.booleanOrNull == true) {
+                            if (!hasReportedOpponentDrop) {
+                                hasReportedOpponentDrop = true
+                                withContext(Dispatchers.Main) {
+                                    onOpponentDropped?.invoke()
+                                }
+                            }
+                            return@collect
+                        }
+
+                        if (rawJson["heartbeat"]?.jsonPrimitive?.booleanOrNull == true) {
                             return@collect
                         }
 
@@ -204,11 +235,13 @@ class SupabaseClashRepository(
                         val tko = rawJson["tko"]?.jsonPrimitive?.booleanOrNull ?: false
                         val apm = rawJson["apm"]?.jsonPrimitive?.intOrNull ?: 0
                         val flushes = rawJson["flushes"]?.jsonPrimitive?.intOrNull ?: 0
+                        val occ = rawJson["occ"]?.jsonPrimitive?.floatOrNull ?: 0f
+                        val mask = rawJson["mask"]?.jsonPrimitive?.longOrNull ?: 0L
 
                         Log.d(tag, ">>> [PACKET RECEIVED] Sender: $senderId, Score:$score, Lines: $lines, APM:$apm, Flushes:$flushes")
                         withContext(Dispatchers.Main) {
                             onRemoteCombatReceived?.invoke(
-                                LiveCombatPacket(senderId, score, lines, combo, fever, tko, apm, flushes)
+                                LiveCombatPacket(senderId, score, lines, combo, fever, tko, apm, flushes, occ, mask)
                             )
                         }
                     }
@@ -220,11 +253,14 @@ class SupabaseClashRepository(
             }
 
             // Inbound Emote Listener
-            scope.launch(Dispatchers.IO) {
+            emoteCollectorJob?.cancel()
+            emoteCollectorJob = scope.launch(Dispatchers.IO) {
                 try {
-                    channel.broadcastFlow<JsonObject>("EMOTE_SYNC").collect { rawJson ->
+                    emoteFlow.collect { rawJson ->
                         val senderId = rawJson["sender_id"]?.jsonPrimitive?.contentOrNull ?: ""
                         if (senderId == currentLocalUserId) return@collect // Ignore echo
+                        lastRemoteActivityMs = System.currentTimeMillis()
+                        hasReceivedRemoteSignal = true
 
                         val emoteId = rawJson["emote_id"]?.jsonPrimitive?.contentOrNull ?: ""
                         if (emoteId.isNotBlank()) {
@@ -240,11 +276,14 @@ class SupabaseClashRepository(
             }
 
             // Inbound Handshake Listener
-            scope.launch(Dispatchers.IO) {
+            handshakeCollectorJob?.cancel()
+            handshakeCollectorJob = scope.launch(Dispatchers.IO) {
                 try {
-                    channel.broadcastFlow<JsonObject>("HANDSHAKE_SYNC").collect { rawJson ->
+                    handshakeFlow.collect { rawJson ->
                         val senderId = rawJson["sender_id"]?.jsonPrimitive?.contentOrNull ?: ""
                         if (senderId == currentLocalUserId) return@collect // Ignore echo
+                        lastRemoteActivityMs = System.currentTimeMillis()
+                        hasReceivedRemoteSignal = true
 
                         val rivalAvatarKey = rawJson["avatar_key"]?.jsonPrimitive?.contentOrNull ?: ""
                         val rivalBadgesStr = rawJson["equipped_badges"]?.jsonPrimitive?.contentOrNull ?: ""
@@ -262,6 +301,44 @@ class SupabaseClashRepository(
                 }
             }
 
+            // Heartbeat / Opponent Drop Watchdog
+            opponentWatchdogJob?.cancel()
+            opponentWatchdogJob = scope.launch(Dispatchers.IO) {
+                try {
+                    while (isActive && !hasReportedOpponentDrop) {
+                        delay(4000L)
+                        val silenceMs = System.currentTimeMillis() - lastRemoteActivityMs
+                        if (isChannelReady && hasReceivedRemoteSignal && silenceMs > 18_000L) {
+                            hasReportedOpponentDrop = true
+                            withContext(Dispatchers.Main) {
+                                onOpponentDropped?.invoke()
+                            }
+                            break
+                        }
+                    }
+                } catch (_: CancellationException) {}
+            }
+
+            heartbeatSenderJob?.cancel()
+            heartbeatSenderJob = scope.launch(Dispatchers.IO) {
+                try {
+                    while (isActive && !hasReportedOpponentDrop) {
+                        delay(5000L)
+                        if (isChannelReady && currentLocalUserId.isNotBlank()) {
+                            try {
+                                channel.broadcast(
+                                    event = "COMBAT_SYNC",
+                                    message = buildJsonObject {
+                                        put("sender_id", currentLocalUserId)
+                                        put("heartbeat", true)
+                                    }
+                                )
+                            } catch (_: Throwable) {}
+                        }
+                    }
+                } catch (_: CancellationException) {}
+            }
+
             // Non-blocking subscribe: never throws 10,000ms timeout!
             Log.d(tag, ">>> Calling channel.subscribe(blockUntilSubscribed = false)...")
             channel.subscribe(blockUntilSubscribed = false)
@@ -277,14 +354,19 @@ class SupabaseClashRepository(
      * Broadcasts local player profile handshake over WebSockets.
      */
     fun broadcastHandshake(avatarKey: String, equippedBadgesStr: String) {
+        val payload = buildJsonObject {
+            put("sender_id", currentLocalUserId)
+            put("avatar_key", avatarKey)
+            put("equipped_badges", equippedBadgesStr)
+        }
+        if (!isChannelReady) {
+            Log.w(tag, ">>> [HANDSHAKE BUFFERED] Channel not yet SUBSCRIBED. Storing payload.")
+            pendingHandshakePacket = payload
+            return
+        }
         val channel = combatChannel ?: return
         scope.launch(Dispatchers.IO) {
             try {
-                val payload = buildJsonObject {
-                    put("sender_id", currentLocalUserId)
-                    put("avatar_key", avatarKey)
-                    put("equipped_badges", equippedBadgesStr)
-                }
                 channel.broadcast(event = "HANDSHAKE_SYNC", message = payload)
                 Log.d(tag, ">>> [HANDSHAKE BROADCAST SENT]: avatar=$avatarKey, badges=$equippedBadgesStr")
             } catch (e: Throwable) {
@@ -303,7 +385,9 @@ class SupabaseClashRepository(
         isFever: Boolean,
         isTko: Boolean = false,
         apm: Int = 0,
-        flushes: Int = 0
+        flushes: Int = 0,
+        boardOccupancy: Float = 0f,
+        boardMask: Long = 0L
     ) {
         val channel = combatChannel
         if (channel == null) {
@@ -322,6 +406,8 @@ class SupabaseClashRepository(
                     put("tko", isTko)
                     put("apm", apm)
                     put("flushes", flushes)
+                    put("occ", boardOccupancy)
+                    put("mask", boardMask)
                 }
 
                 if (!isChannelReady) {
@@ -360,15 +446,23 @@ class SupabaseClashRepository(
         }
     }
 
-    suspend fun concludeMatch(roomId: String, winnerId: String, pScore: Long, rScore: Long) = withContext(Dispatchers.IO) {
+    suspend fun concludeMatch(
+        roomId: String,
+        winnerId: String,
+        pScore: Long,
+        rScore: Long,
+        isPlayerA: Boolean = true
+    ) = withContext(Dispatchers.IO) {
         try {
+            val scoreA = if (isPlayerA) pScore else rScore
+            val scoreB = if (isPlayerA) rScore else pScore
             SupabaseClientProvider.client.postgrest.rpc(
                 "conclude_clash_match",
                 buildJsonObject {
                     put("p_room_id", roomId)
                     put("p_winner_id", winnerId)
-                    put("p_player_a_score", pScore)
-                    put("p_player_b_score", rScore)
+                    put("p_player_a_score", scoreA)
+                    put("p_player_b_score", scoreB)
                 }
             )
             Log.d(tag, ">>> Concluded match $roomId on database.")
@@ -387,13 +481,30 @@ class SupabaseClashRepository(
 
     suspend fun disconnectRoom() = withContext(Dispatchers.IO) {
         try {
+            val channel = combatChannel
+            if (channel != null && isChannelReady && currentLocalUserId.isNotBlank()) {
+                try {
+                    channel.broadcast(
+                        event = "COMBAT_SYNC",
+                        message = buildJsonObject {
+                            put("sender_id", currentLocalUserId)
+                            put("disconnect", true)
+                        }
+                    )
+                } catch (_: Throwable) {}
+            }
             isChannelReady = false
             pendingMovePacket = null
+            pendingHandshakePacket = null
             statusCollectorJob?.cancel()
             packetCollectorJob?.cancel()
+            emoteCollectorJob?.cancel()
+            handshakeCollectorJob?.cancel()
+            opponentWatchdogJob?.cancel()
+            heartbeatSenderJob?.cancel()
 
-            combatChannel?.let { channel ->
-                SupabaseClientProvider.client.realtime.removeChannel(channel)
+            channel?.let {
+                SupabaseClientProvider.client.realtime.removeChannel(it)
             }
             combatChannel = null
 

@@ -47,6 +47,8 @@ import com.example.gridsurge.ui.auth.model.SecurityTelemetry
 import com.example.gridsurge.ui.modal.CallsignClaimModal
 import io.github.jan.supabase.gotrue.SessionStatus
 import io.github.jan.supabase.gotrue.auth
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.example.gridsurge.ui.theme.ChakraPetchFontFamily
 import com.example.gridsurge.ui.theme.OrbitronFontFamily
 import io.github.jan.supabase.gotrue.providers.builtin.OTP
@@ -74,6 +76,7 @@ fun CyberAuthScreen(
     var isAuthenticating by remember { mutableStateOf(false) }
     var authFeedbackMessage by remember { mutableStateOf<String?>(null) }
     var authenticatedEmail by remember { mutableStateOf<String?>(null) }
+    var pendingAuthEmail by remember { mutableStateOf<String?>(null) }
     var isEmailDrawerOpen by remember { mutableStateOf(false) }
     var cloudSyncState by remember { mutableStateOf(CloudSyncState.IDLE) }
     var showUnlinkStep1Dialog by remember { mutableStateOf(false) }
@@ -81,6 +84,8 @@ fun CyberAuthScreen(
     var unlinkSecurityCodeInput by remember { mutableStateOf("") }
     var generatedSecurityCode by remember { mutableStateOf("") }
     var showCallsignClaimModal by remember { mutableStateOf(false) }
+    var detectedCloudProfile by remember { mutableStateOf<com.example.gridsurge.game.clash.network.ClashProfileDto?>(null) }
+    var showCloudModal by remember { mutableStateOf(false) }
 
     val authBridge = remember {
         NativeGoogleAuthBridge(context = context, profileManager = profileManager)
@@ -91,10 +96,18 @@ fun CyberAuthScreen(
     LaunchedEffect(nativeAuthState) {
         when (val state = nativeAuthState) {
             is NativeAuthState.Success -> {
-                authenticatedEmail = state.email
+                pendingAuthEmail = state.email
                 authFeedbackMessage = "IDENTITY PROTOCOL VERIFIED ✓"
                 isAuthenticating = false
-                showCallsignClaimModal = true
+                scope.launch {
+                    val cloudDto = profileManager.checkForCloudProfile(state.email)
+                    if (cloudDto != null && cloudDto.userId.isNotBlank()) {
+                        detectedCloudProfile = cloudDto
+                        showCloudModal = true
+                    } else {
+                        showCallsignClaimModal = true
+                    }
+                }
             }
             is NativeAuthState.Error -> {
                 authFeedbackMessage = "AUTH ERROR: ${state.message}"
@@ -118,11 +131,14 @@ fun CyberAuthScreen(
                     if (status is SessionStatus.Authenticated) {
                         val email = status.session.user?.email
                         if (!email.isNullOrEmpty()) {
-                            authenticatedEmail = email
-                            val rawName = try {
-                                status.session.user?.userMetadata?.get("full_name")?.toString()
-                            } catch (_: Exception) { null }
-                            profileManager.syncGoogleAccount(email, rawName)
+                            val inFlight = pendingAuthEmail != null || showCloudModal || showCallsignClaimModal || isAuthenticating
+                            if (!inFlight && !profileManager.linkedEmail.value.isNullOrBlank()) {
+                                authenticatedEmail = email
+                                val rawName = try {
+                                    status.session.user?.userMetadata?.get("full_name")?.toString()
+                                } catch (_: Exception) { null }
+                                profileManager.syncGoogleAccount(email, rawName)
+                            }
                         }
                     } else if (status is SessionStatus.NotAuthenticated) {
                         authenticatedEmail = null
@@ -135,6 +151,15 @@ fun CyberAuthScreen(
     val activeEmail = authenticatedEmail ?: savedLinkedEmail
     val isLinked = activeEmail != null
 
+    val isSessionDisplaced by profileManager.sessionDisplacedState.collectAsState()
+
+    LaunchedEffect(savedLinkedEmail, isSessionDisplaced) {
+        if (savedLinkedEmail == null || isSessionDisplaced) {
+            authenticatedEmail = null
+            pendingAuthEmail = null
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -145,6 +170,7 @@ fun CyberAuthScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .displayCutoutPadding()
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .imePadding()
@@ -153,10 +179,11 @@ fun CyberAuthScreen(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             // ==================== 1. TOP TELEMETRY BAR ====================
+            // Row 1: Top Navigation Bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 4.dp),
+                    .padding(top = 4.dp, bottom = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -166,7 +193,7 @@ fun CyberAuthScreen(
                         .background(Color(0x2200E5FF))
                         .border(1.dp, Color(0xFF00E5FF), RoundedCornerShape(6.dp))
                         .clickable {
-                            SfxManager.playSfx(SfxType.UI_CONFIRM)
+                            SfxManager.playBackAction()
                             onNavigateBack()
                         }
                         .padding(horizontal = 14.dp, vertical = 6.dp)
@@ -181,23 +208,43 @@ fun CyberAuthScreen(
                     )
                 }
 
-                Text(
-                    text = if (isLinked) "NEURAL IDENTITY VAULT" else "NEURAL LINK PROTOCOL",
-                    color = Color.White,
-                    fontSize = 13.sp,
-                    fontFamily = OrbitronFontFamily,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.5.sp
-                )
-
                 // Network Status Beacon
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(if (isLinked) Color(0xFF00FF66) else Color(0xFFFF9100))
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = if (isLinked) "SYNC: ACTIVE" else "GUEST PROTOCOL",
+                        color = if (isLinked) Color(0xFF00FF66) else Color(0xFFFF9100),
+                        fontSize = 9.sp,
+                        fontFamily = ChakraPetchFontFamily,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(if (isLinked) Color(0xFF00FF66) else Color(0xFFFF9100))
+                    )
+                }
             }
+
+            // Row 2: Screen Title Header
+            Text(
+                text = if (isLinked) "NEURAL IDENTITY VAULT" else "NEURAL LINK PROTOCOL",
+                color = Color.White,
+                fontSize = 15.sp,
+                fontFamily = OrbitronFontFamily,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.5.sp,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                softWrap = false,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp)
+            )
 
             Spacer(modifier = Modifier.weight(0.6f).heightIn(min = 16.dp))
 
@@ -239,14 +286,18 @@ fun CyberAuthScreen(
                                 fontSize = 10.sp,
                                 fontFamily = ChakraPetchFontFamily,
                                 fontWeight = FontWeight.Bold,
-                                letterSpacing = 1.sp
+                                letterSpacing = 1.sp,
+                                modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                             )
                             Text(
                                 text = if (isLinked) "SYNC: ACTIVE" else "SYNC: OFF",
                                 color = if (isLinked) Color(0xFF00FF66) else Color(0xFFFF9100),
                                 fontSize = 9.sp,
                                 fontFamily = ChakraPetchFontFamily,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                softWrap = false
                             )
                         }
 
@@ -352,7 +403,12 @@ fun CyberAuthScreen(
                                         } else {
                                             isAuthenticating = true
                                             scope.launch {
-                                                authBridge.launchNativeGoogleSignIn()
+                                                try {
+                                                    authBridge.launchNativeGoogleSignIn()
+                                                } catch (e: Exception) {
+                                                    authFeedbackMessage = "AUTH ERROR: ${e.localizedMessage ?: e.message}"
+                                                    isAuthenticating = false
+                                                }
                                             }
                                         }
                                     },
@@ -486,17 +542,26 @@ fun CyberAuthScreen(
                                                                     email = emailInput
                                                                 }
                                                                 isOtpSent = true
-                                                                authFeedbackMessage = "DISPATCH CODE SENT TO $emailInput"
+                                                                authFeedbackMessage = "DISPATCH SENT // ENTER 6-DIGIT CODE OR CLICK EMAIL LINK"
                                                             } else {
                                                                 SupabaseClientProvider.client.auth.verifyEmailOtp(
                                                                     type = OtpType.Email.EMAIL,
-                                                                    token = otpCodeInput,
+                                                                    token = otpCodeInput.trim(),
                                                                     email = emailInput
                                                                 )
-                                                                authenticatedEmail = emailInput
-                                                                profileManager.saveLinkedEmail(emailInput)
-                                                                authFeedbackMessage = "IDENTITY DISPATCH VERIFIED ✓"
-                                                                showCallsignClaimModal = true
+                                                                pendingAuthEmail = emailInput
+                                                                val existingCloud = profileManager.checkForCloudProfile(emailInput)
+                                                                if (existingCloud != null) {
+                                                                    detectedCloudProfile = existingCloud
+                                                                    cloudSyncState = CloudSyncState.IDLE
+                                                                    showCloudModal = true
+                                                                    authFeedbackMessage = "EXISTING CLOUD PROFILE DETECTED"
+                                                                } else {
+                                                                    authenticatedEmail = emailInput
+                                                                    profileManager.bindGoogleEmail(emailInput)
+                                                                    authFeedbackMessage = "IDENTITY DISPATCH VERIFIED ✓"
+                                                                    showCallsignClaimModal = true
+                                                                }
                                                             }
                                                         }
                                                     } catch (e: Exception) {
@@ -509,7 +574,7 @@ fun CyberAuthScreen(
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Text(
-                                            text = if (!isOtpSent) "TRANSMIT DISPATCH LINK" else "VERIFY CODE & LINK",
+                                            text = if (!isOtpSent) "TRANSMIT DISPATCH CODE & LINK" else "VERIFY CODE & LINK",
                                             color = Color(0xFF00E5FF),
                                             fontSize = 11.sp,
                                             fontFamily = ChakraPetchFontFamily,
@@ -542,9 +607,18 @@ fun CyberAuthScreen(
                                         scope.launch {
                                             cloudSyncState = CloudSyncState.SYNCING
                                             authFeedbackMessage = "UPLINKING LOCAL PROGRESS TO CLOUD..."
-                                            delay(1200)
-                                            cloudSyncState = CloudSyncState.SYNC_SUCCESS
-                                            authFeedbackMessage = "CLOUD VAULT SYNCHRONIZED // 75 STARS ENCRYPTED ✓"
+                                            val result = withContext(Dispatchers.IO) {
+                                                profileManager.syncCurrentProfileToCloud()
+                                            }
+                                            if (result.isSuccess) {
+                                                cloudSyncState = CloudSyncState.SYNC_SUCCESS
+                                                val currentStars = profileManager.starCurrency.value
+                                                authFeedbackMessage = "CLOUD VAULT SYNCHRONIZED // $currentStars STARS ENCRYPTED ✓"
+                                            } else {
+                                                cloudSyncState = CloudSyncState.IDLE
+                                                val err = result.exceptionOrNull()?.localizedMessage ?: "UPLINK ERROR"
+                                                authFeedbackMessage = "CLOUD UPLINK FAILED // $err"
+                                            }
                                         }
                                     },
                                 contentAlignment = Alignment.Center
@@ -556,10 +630,13 @@ fun CyberAuthScreen(
                                         else -> "⟳ TRANSMIT CLOUD BACKUP NOW"
                                     },
                                     color = if (cloudSyncState == CloudSyncState.SYNCING) Color(0xFF00E5FF) else Color(0xFF00FF66),
-                                    fontSize = 12.sp,
+                                    fontSize = 11.sp,
                                     fontFamily = ChakraPetchFontFamily,
                                     fontWeight = FontWeight.Bold,
-                                    letterSpacing = 0.8.sp
+                                    letterSpacing = 0.8.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                 )
                             }
 
@@ -574,19 +651,32 @@ fun CyberAuthScreen(
                                     color = Color(0xFF4C617F),
                                     fontSize = 9.sp,
                                     fontFamily = ChakraPetchFontFamily,
-                                    fontWeight = FontWeight.SemiBold
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                 )
 
-                                Text(
-                                    text = "DISCONNECT LINK",
-                                    color = Color(0xFFFF5252),
-                                    fontSize = 11.sp,
-                                    fontFamily = ChakraPetchFontFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.clickable {
-                                        showUnlinkStep1Dialog = true
-                                    }
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color(0x22FF5252))
+                                        .border(1.dp, Color(0xFFFF5252), RoundedCornerShape(6.dp))
+                                        .clickable {
+                                            showUnlinkStep1Dialog = true
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = "DISCONNECT LINK",
+                                        color = Color(0xFFFF5252),
+                                        fontSize = 10.sp,
+                                        fontFamily = ChakraPetchFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        softWrap = false,
+                                        maxLines = 1
+                                    )
+                                }
                             }
                         }
                     }
@@ -675,12 +765,21 @@ fun CyberAuthScreen(
             AlertDialog(
                 onDismissRequest = { showUnlinkStep2Dialog = false },
                 title = {
-                    Text(
-                        text = "SECURITY CHALLENGE (STEP 2 OF 2)",
-                        fontFamily = OrbitronFontFamily,
-                        fontSize = 14.sp,
-                        color = Color(0xFFFF5252)
-                    )
+                    Column {
+                        Text(
+                            text = "SECURITY CHALLENGE",
+                            fontFamily = OrbitronFontFamily,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFFF5252)
+                        )
+                        Text(
+                            text = "STEP 2 OF 2",
+                            fontFamily = ChakraPetchFontFamily,
+                            fontSize = 10.sp,
+                            color = Color(0xFFFFD600)
+                        )
+                    }
                 },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -736,13 +835,18 @@ fun CyberAuthScreen(
                         onClick = {
                             showUnlinkStep2Dialog = false
                             scope.launch {
-                                try {
-                                    if (SupabaseClientProvider.isConfigured) {
-                                        SupabaseClientProvider.client.auth.signOut()
+                                profileManager.unlinkAndResetToGuest(
+                                    onSignOutAuth = {
+                                        try {
+                                            if (SupabaseClientProvider.isConfigured) {
+                                                SupabaseClientProvider.client.auth.signOut()
+                                            }
+                                        } catch (_: Exception) {}
                                     }
-                                } catch (_: Exception) {}
+                                )
                                 authenticatedEmail = null
-                                profileManager.clearLinkedEmail()
+                                pendingAuthEmail = null
+                                cloudSyncState = CloudSyncState.IDLE
                                 authFeedbackMessage = "NEURAL LINK TERMINATED // GUEST PROTOCOL - READY TO LINK NEW ACCOUNT"
                             }
                         }
@@ -760,16 +864,80 @@ fun CyberAuthScreen(
             )
         }
 
+        if (showCloudModal && detectedCloudProfile != null) {
+            val cloudDto = detectedCloudProfile!!
+            val isFreshPostSignOut by profileManager.isFreshPostSignOutGuest.collectAsState()
+            val localStars by profileManager.starCurrency.collectAsState()
+            val localHighScore by profileManager.highScore.collectAsState()
+            val localMmr by profileManager.ratingPoints.collectAsState()
+            val localWins by profileManager.clashWins.collectAsState()
+            val localLosses by profileManager.clashLosses.collectAsState()
+            val localSessionToken by profileManager.localSessionToken.collectAsState()
+
+            val isFreshGuest = isFreshPostSignOut || (localStars == 0 && localHighScore == 0 && localWins == 0 && localLosses == 0)
+
+            CloudOperativeDetectedModal(
+                cloudProfile = cloudDto,
+                isFreshGuest = isFreshGuest,
+                localStars = localStars,
+                localHighScore = localHighScore,
+                localMmr = localMmr,
+                localWins = localWins,
+                localLosses = localLosses,
+                localSessionToken = localSessionToken,
+                onRestoreCloud = {
+                    val targetEmail = pendingAuthEmail ?: savedLinkedEmail
+                    if (targetEmail != null) profileManager.bindGoogleEmail(targetEmail)
+                    authenticatedEmail = targetEmail
+                    profileManager.restoreFromCloudProfile(cloudDto)
+                    scope.launch { profileManager.takeOverSessionAndSync() }
+                    cloudSyncState = CloudSyncState.IDLE
+                    showCloudModal = false
+                    authFeedbackMessage = "IDENTITY PROTOCOL HYDRATED // CLOUD PROFILE RESTORED ✓"
+                },
+                onOverwriteCloudWithLocal = {
+                    val targetEmail = pendingAuthEmail ?: savedLinkedEmail
+                    if (targetEmail != null) profileManager.bindGoogleEmail(targetEmail)
+                    authenticatedEmail = targetEmail
+                    scope.launch { profileManager.takeOverSessionAndSync() }
+                    cloudSyncState = CloudSyncState.IDLE
+                    showCloudModal = false
+                    authFeedbackMessage = "LOCAL GUEST PROGRESS UPLINKED TO CLOUD VAULT ✓"
+                },
+                onConfirmResetNewProfile = {
+                    val targetEmail = pendingAuthEmail ?: savedLinkedEmail
+                    if (targetEmail != null) profileManager.bindGoogleEmail(targetEmail)
+                    authenticatedEmail = targetEmail
+                    scope.launch { profileManager.resetAndOverwriteCloudProfile() }
+                    cloudSyncState = CloudSyncState.IDLE
+                    showCloudModal = false
+                    showCallsignClaimModal = true
+                }
+            )
+        }
+
         if (showCallsignClaimModal) {
+            val isFreshGuest = profileManager.isFreshPostSignOutGuest.collectAsState().value
+            val initialSuggestedCallsign = if (isFreshGuest || currentCallsign == "OPERATIVE_X") "" else currentCallsign
+            val currentTerminalId by profileManager.terminalId.collectAsState()
+
             CallsignClaimModal(
-                suggestedCallsign = currentCallsign,
+                suggestedCallsign = initialSuggestedCallsign,
                 triggerReason = ClaimTriggerReason.GOOGLE_ACCOUNT_LINKED,
+                terminalId = currentTerminalId,
                 onCallsignConfirmed = { newCallsign ->
-                    profileManager.saveCyberProfile(
-                        callsignToSave = newCallsign,
-                        avatarKeyToSave = profileManager.avatarKey.value,
-                        titleToSave = profileManager.activeTitle.value
-                    )
+                    val targetEmail = pendingAuthEmail ?: savedLinkedEmail
+                    if (targetEmail != null) profileManager.bindGoogleEmail(targetEmail)
+                    authenticatedEmail = targetEmail
+                    scope.launch {
+                        profileManager.takeOverSessionAndSync(
+                            callsignToSave = newCallsign,
+                            avatarKeyToSave = profileManager.avatarKey.value,
+                            titleToSave = profileManager.activeTitle.value,
+                            allowIdentityReset = true
+                        )
+                    }
+                    cloudSyncState = CloudSyncState.IDLE
                     showCallsignClaimModal = false
                 },
                 onDismissRequest = {

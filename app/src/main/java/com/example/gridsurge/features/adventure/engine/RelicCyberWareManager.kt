@@ -51,11 +51,13 @@ class RelicCyberWareManager {
         }
     }
 
-    fun onPiecePlaced(boardOccupancy: Float) {
+    fun onPiecePlaced(boardOccupancy: Float, hasWarpInjector: Boolean = false) {
         if (!_relicState.value.isUnlocked || _relicState.value.isReady) return
 
         val isDanger = boardOccupancy >= 0.75f
-        val gain = if (isDanger) 5 else 1 // +5% in danger, +1% normal
+        val rawGain = if (isDanger) 6 else 3 // +6% in danger, +3% normal
+        val multiplier = if (hasWarpInjector) 1.5f else 1.0f
+        val gain = (rawGain * multiplier).toInt()
 
         _relicState.update { current ->
             val updated = (current.currentEnergy + gain).coerceAtMost(current.maxEnergy)
@@ -67,27 +69,28 @@ class RelicCyberWareManager {
         }
     }
 
-    fun onLinesCleared(linesCleared: Int, comboStreak: Int, boardOccupancy: Float = 0f) {
+    fun onLinesCleared(linesCleared: Int, comboStreak: Int, boardOccupancy: Float = 0f, hasWarpInjector: Boolean = false) {
         if (!_relicState.value.isUnlocked || _relicState.value.isReady) return
 
         val isDanger = boardOccupancy >= 0.75f
         val baseEnergy = if (isDanger) {
             when (linesCleared) {
-                1 -> 20 // Double in danger!
+                1 -> 25
                 2 -> 50
-                else -> 100
+                else -> 80
             }
         } else {
             when (linesCleared) {
-                1 -> 10 // Normal: +10%
-                2 -> 25 // Normal: +25%
-                3 -> 50 // Normal: +50%
-                else -> 100 // Quad: 100%
+                1 -> 18 // ~18% for 1-line clear
+                2 -> 38 // ~38% for 2-line clear
+                else -> 60 // ~60% for 3+ line clear
             }
         }
 
         val comboBonus = if (comboStreak >= 2) (comboStreak * 3) else 0
-        val gain = baseEnergy + comboBonus
+        val rawGain = baseEnergy + comboBonus
+        val multiplier = if (hasWarpInjector) 1.5f else 1.0f
+        val gain = (rawGain * multiplier).toInt()
 
         _relicState.update { current ->
             val updated = (current.currentEnergy + gain).coerceAtMost(current.maxEnergy)

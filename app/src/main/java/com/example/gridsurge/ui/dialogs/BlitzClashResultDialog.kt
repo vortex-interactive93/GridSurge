@@ -7,8 +7,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -32,6 +34,8 @@ import com.example.gridsurge.R
 import com.example.gridsurge.analytics.GridSurgeAnalytics
 import com.example.gridsurge.audio.SfxManager
 import com.example.gridsurge.audio.SfxType
+import com.example.gridsurge.friends.model.TacticalPingType
+import com.example.gridsurge.game.clash.model.ClashRankCalculator
 import com.example.gridsurge.game.replay.MatchReplayData
 import com.example.gridsurge.game.share.CyberShareCardGenerator
 import com.example.gridsurge.ui.CyberActionButton
@@ -61,11 +65,26 @@ fun BlitzClashResultDialog(
     linesCleared: Int,
     playerCard: OperatorCardData? = null,
     rivalCard: OperatorCardData? = null,
-    playerApm: Int = 68,
-    rivalApm: Int = 52,
+    playerApm: Int = 0,
+    rivalApm: Int = 0,
     playerFlushes: Int = 0,
     rivalFlushes: Int = 0,
+    rivalLinesCleared: Int = 0,
+    rivalMaxCombo: Int = 0,
+    endedByForfeit: Boolean = false,
+    oldMmr: Int = 1000,
     replayData: MatchReplayData? = null,
+    bestTurnLabel: String? = null,
+    isCasualDuel: Boolean = false,
+    canAddFriend: Boolean = false,
+    friendRequestSent: Boolean = false,
+    isWaitingCasualRematch: Boolean = false,
+    casualRematchWaitSec: Int = 0,
+    onCancelCasualRematch: (() -> Unit)? = null,
+    onSendPostMatchPing: ((TacticalPingType) -> Unit)? = null,
+    sentPostMatchPingCode: String? = null,
+    onAddFriend: (() -> Unit)? = null,
+    onViewBestTurn: (() -> Unit)? = null,
     onWatchReplay: () -> Unit,
     onRematch: () -> Unit,
     onExit: () -> Unit
@@ -85,7 +104,12 @@ fun BlitzClashResultDialog(
     )
 
     val neonTheme = if (isWinner) Color(0xFF00E5FF) else Color(0xFFFF0055)
-    val headerBannerText = if (isWinner) "[ SECTOR DOMINATED // VICTORY ]" else "[ CORE OVERCLOCKED // DEFEAT ]"
+    val headerBannerText = when {
+        isCasualDuel && isWinner -> "[ CASUAL DUEL // VICTORY ]"
+        isCasualDuel -> "[ CASUAL DUEL // DEFEAT ]"
+        isWinner -> "[ SECTOR DOMINATED // VICTORY ]"
+        else -> "[ CORE OVERCLOCKED // DEFEAT ]"
+    }
 
     Dialog(
         onDismissRequest = {},
@@ -94,23 +118,27 @@ fun BlitzClashResultDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.88f)),
+                .background(Color.Black.copy(alpha = 0.88f))
+                .safeDrawingPadding()
+                .padding(horizontal = 12.dp, vertical = 12.dp),
             contentAlignment = Alignment.Center
         ) {
             Surface(
                 modifier = Modifier
                     .fillMaxWidth(0.95f)
-                    .fillMaxHeight(0.92f),
+                    .widthIn(max = 440.dp)
+                    .wrapContentHeight(),
                 shape = CyberChamferShape,
                 color = Color(0xFF060A14),
                 border = BorderStroke(1.5.dp, neonTheme.copy(alpha = glowAlpha))
             ) {
                 Column(
                     modifier = Modifier
-                        .fillMaxSize()
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
                         .padding(18.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.SpaceBetween
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
@@ -126,7 +154,45 @@ fun BlitzClashResultDialog(
                             letterSpacing = 1.5.sp
                         )
 
-                        Spacer(modifier = Modifier.height(12.dp))
+                        if (isCasualDuel) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(Color(0x2600E5FF))
+                                    .border(0.8.dp, Color(0xFF00E5FF), RoundedCornerShape(4.dp))
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = "FRIEND DUEL // UNRANKED",
+                                    color = Color(0xFF00E5FF),
+                                    fontSize = 8.5.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Black
+                                )
+                            }
+                        }
+
+                        if (endedByForfeit) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(Color(0x33FF0055))
+                                    .border(0.8.dp, Color(0xFFFF0055), RoundedCornerShape(4.dp))
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = "RIVAL FORFEITED // SIGNAL TERMINATED",
+                                    color = Color(0xFFFF0055),
+                                    fontSize = 9.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Black
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
 
                         // --- SECTION 1: SPLIT-PODIUM OPERATOR CLASH ---
                         Row(
@@ -200,8 +266,8 @@ fun BlitzClashResultDialog(
 
                                 val metrics = listOf(
                                     TelemetryMetric("FINAL SCORE", playerScore.toInt(), rivalScore.toInt(), "PTS"),
-                                    TelemetryMetric("LINES CLEARED", linesCleared, (linesCleared - 4).coerceAtLeast(0), "LINES"),
-                                    TelemetryMetric("PEAK OVERDRIVE", maxCombo, (maxCombo - 1).coerceAtLeast(1), "x"),
+                                    TelemetryMetric("LINES CLEARED", linesCleared, rivalLinesCleared, "LINES"),
+                                    TelemetryMetric("PEAK OVERDRIVE", maxCombo, rivalMaxCombo, "x"),
                                     TelemetryMetric("PLACEMENT APM", playerApm, rivalApm, "APM"),
                                     TelemetryMetric("GRID FLUSHES", playerFlushes, rivalFlushes, "REBOOTS", higherIsBetter = false)
                                 )
@@ -216,11 +282,7 @@ fun BlitzClashResultDialog(
                         Spacer(modifier = Modifier.height(10.dp))
 
                         // --- SECTION 3: ACTIVE OPERATOR LOADOUT ---
-                        val equippedBadges = playerCard?.equippedBadges ?: listOf(
-                            OperatorFeatBadge.DECA_SURGE,
-                            OperatorFeatBadge.GRID_NULLIFIER,
-                            OperatorFeatBadge.FOUNDER
-                        )
+                        val equippedBadges = playerCard?.equippedBadges ?: emptyList()
 
                         Surface(
                             shape = RoundedCornerShape(8.dp),
@@ -242,7 +304,7 @@ fun BlitzClashResultDialog(
                                         fontFamily = FontFamily.Monospace
                                     )
                                     Text(
-                                        text = "+150 XP BONUS",
+                                        text = "+$starsEarned ★ EARNED",
                                         color = Color(0xFFFFD600),
                                         fontSize = 8.5.sp,
                                         fontWeight = FontWeight.Black,
@@ -287,15 +349,22 @@ fun BlitzClashResultDialog(
                                         )
                                         Column {
                                             Text(
-                                                text = "RATING ADJUSTMENT",
+                                                text = if (isCasualDuel) "MATCH MODE" else "RATING ADJUSTMENT",
                                                 color = Color(0xFF8FA3BF),
                                                 fontSize = 8.sp,
                                                 fontFamily = FontFamily.Monospace,
                                                 fontWeight = FontWeight.Bold
                                             )
                                             Text(
-                                                text = "${if (ratingDelta >= 0) "+" else ""}$ratingDelta RP",
-                                                color = if (ratingDelta >= 0) Color(0xFF00FF66) else Color(0xFFFF0055),
+                                                text = when {
+                                                    isCasualDuel -> "UNRANKED (0 RP)"
+                                                    else -> "${if (ratingDelta >= 0) "+" else ""}$ratingDelta RP"
+                                                },
+                                                color = when {
+                                                    isCasualDuel -> Color(0xFF00E5FF)
+                                                    ratingDelta >= 0 -> Color(0xFF00FF66)
+                                                    else -> Color(0xFFFF0055)
+                                                },
                                                 fontSize = 13.sp,
                                                 fontFamily = FontFamily.Monospace,
                                                 fontWeight = FontWeight.Black
@@ -312,7 +381,7 @@ fun BlitzClashResultDialog(
                                             fontWeight = FontWeight.Bold
                                         )
                                         Text(
-                                            text = "+$starsEarned ★ STARS",
+                                            text = "+$starsEarned ★",
                                             color = Color(0xFFFFD600),
                                             fontSize = 12.sp,
                                             fontFamily = FontFamily.Monospace,
@@ -321,10 +390,12 @@ fun BlitzClashResultDialog(
                                     }
                                 }
 
-                                Spacer(modifier = Modifier.height(6.dp))
+                                if (!isCasualDuel) {
+                                    Spacer(modifier = Modifier.height(6.dp))
 
-                                // Animated Rating Progress Bar
-                                AnimatedRatingBar(ratingDelta = ratingDelta)
+                                    // Animated Rating Progress Bar
+                                    AnimatedRatingBar(ratingDelta = ratingDelta, oldMmr = oldMmr)
+                                }
                             }
                         }
                     }
@@ -334,16 +405,106 @@ fun BlitzClashResultDialog(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        // Primary Action: Re-Engage
-                        CyberActionButton(
-                            text = "RE-ENGAGE // DUEL AGAIN",
-                            primaryColor = neonTheme,
-                            isPrimary = true,
-                            onClick = {
-                                SfxManager.playSfx(SfxType.UI_CONFIRM)
-                                onRematch()
+                        // Primary Action: Re-Engage (Ranked) or Casual Rematch (Friend Duel)
+                        if (!isCasualDuel) {
+                            CyberActionButton(
+                                text = "RE-ENGAGE // DUEL AGAIN",
+                                primaryColor = neonTheme,
+                                isPrimary = true,
+                                onClick = {
+                                    SfxManager.playSfx(SfxType.UI_CONFIRM)
+                                    onRematch()
+                                }
+                            )
+                        } else if (isWaitingCasualRematch) {
+                            CyberActionButton(
+                                text = "WAITING (${casualRematchWaitSec}S / 35S) // CANCEL",
+                                primaryColor = Color(0xFFFF1744),
+                                isPrimary = false,
+                                outlineBrush = Brush.linearGradient(listOf(Color(0xFFFFD600), Color(0xFFFF1744))),
+                                onClick = {
+                                    SfxManager.playBackAction()
+                                    onCancelCasualRematch?.invoke()
+                                }
+                            )
+                        } else {
+                            CyberActionButton(
+                                text = "⚔ REMATCH FRIEND (CASUAL)",
+                                primaryColor = Color(0xFFFFD600),
+                                isPrimary = true,
+                                onClick = {
+                                    SfxManager.playSfx(SfxType.MODE_LOCK_IN)
+                                    onRematch()
+                                }
+                            )
+                        }
+
+                        if (canAddFriend && onAddFriend != null) {
+                            CyberActionButton(
+                                text = if (friendRequestSent) "✓ FRIEND REQUEST SENT" else "+ ADD RIVAL TO SQUAD",
+                                primaryColor = if (friendRequestSent) Color(0xFF00FF66) else Color(0xFF00E5FF),
+                                isPrimary = false,
+                                outlineBrush = Brush.linearGradient(
+                                    listOf(Color(0xFF00E5FF), if (friendRequestSent) Color(0xFF00FF66) else Color(0xFFFFD600))
+                                ),
+                                onClick = {
+                                    if (!friendRequestSent) {
+                                        SfxManager.playSfx(SfxType.UI_CONFIRM)
+                                        onAddFriend()
+                                    }
+                                }
+                            )
+                        }
+
+                        if (onViewBestTurn != null) {
+                            CyberActionButton(
+                                text = bestTurnLabel ?: "VIEW BEST TURN (x1 SURGE)",
+                                primaryColor = Color(0xFFFFD700),
+                                isPrimary = false,
+                                outlineBrush = Brush.linearGradient(listOf(Color(0xFFFFD700), Color(0xFFFF6D00))),
+                                onClick = {
+                                    SfxManager.playSfx(SfxType.UI_CONFIRM)
+                                    onViewBestTurn()
+                                }
+                            )
+                        }
+
+                        if (isCasualDuel && onSendPostMatchPing != null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                listOf(TacticalPingType.GG, TacticalPingType.ONE_MORE).forEach { pingType ->
+                                    val isSent = sentPostMatchPingCode == pingType.code
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(if (isSent) Color(0x3300E676) else Color(0x660B1526))
+                                            .border(
+                                                width = 1.dp,
+                                                color = if (isSent) Color(0xFF00E676) else Color(0xFF28466B),
+                                                shape = RoundedCornerShape(8.dp)
+                                            )
+                                            .clickable(enabled = !isSent) {
+                                                SfxManager.playSfx(SfxType.UI_CONFIRM)
+                                                onSendPostMatchPing(pingType)
+                                            }
+                                            .padding(vertical = 8.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = if (isSent) "✓ PING SENT" else "${pingType.icon} ${pingType.label}",
+                                            color = if (isSent) Color(0xFF00E676) else Color(0xFFB5CCE6),
+                                            fontSize = 9.5.sp,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
                             }
-                        )
+                        }
 
                         // Secondary Actions: Replay & Share
                         Row(
@@ -352,7 +513,7 @@ fun BlitzClashResultDialog(
                         ) {
                             Box(modifier = Modifier.weight(1f)) {
                                 CyberActionButton(
-                                    text = "ANALYZE REPLAY",
+                                    text = "REPLAY",
                                     primaryColor = Color(0xFFEA80FC),
                                     isPrimary = false,
                                     outlineBrush = Brush.linearGradient(listOf(Color(0xFF00E5FF), Color(0xFFEA80FC))),
@@ -364,7 +525,7 @@ fun BlitzClashResultDialog(
                             }
                             Box(modifier = Modifier.weight(1f)) {
                                 CyberActionButton(
-                                    text = "SHARE DOSSIER",
+                                    text = "SHARE CARD",
                                     primaryColor = Color(0xFF00E5FF),
                                     isPrimary = false,
                                     outlineBrush = Brush.linearGradient(listOf(Color(0xFF00E5FF), Color(0xFF8A99AD))),
@@ -390,7 +551,7 @@ fun BlitzClashResultDialog(
                             primaryColor = Color(0xFF8A99AD),
                             isPrimary = false,
                             onClick = {
-                                SfxManager.playSfx(SfxType.UI_CONFIRM)
+                                SfxManager.playBackAction()
                                 onExit()
                             }
                         )
@@ -402,37 +563,68 @@ fun BlitzClashResultDialog(
 }
 
 @Composable
-private fun AnimatedRatingBar(ratingDelta: Int) {
+private fun AnimatedRatingBar(ratingDelta: Int, oldMmr: Int = 1000) {
+    val newMmr = (oldMmr + ratingDelta).coerceAtLeast(500)
+    val oldRank = ClashRankCalculator.getRankInfo(oldMmr)
+    val newRank = ClashRankCalculator.getRankInfo(newMmr)
+    val isPromoted = newRank.minMmr > oldRank.minMmr && ratingDelta > 0
+
     var isLoaded by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         isLoaded = true
     }
 
+    val startRatio = ((oldMmr - oldRank.minMmr).toFloat() / (oldRank.maxMmr - oldRank.minMmr).toFloat()).coerceIn(0.1f, 1.0f)
+    val targetRatio = ((newMmr - newRank.minMmr).toFloat() / (newRank.maxMmr - newRank.minMmr).toFloat()).coerceIn(0.05f, 1.0f)
+
     val progress by animateFloatAsState(
-        targetValue = if (isLoaded) (if (ratingDelta >= 0) 0.82f else 0.42f) else 0.20f,
-        animationSpec = tween(600, easing = FastOutSlowInEasing),
+        targetValue = if (isLoaded) targetRatio else startRatio,
+        animationSpec = tween(900, easing = FastOutSlowInEasing),
         label = "rpProgress"
     )
 
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(4.dp)
-            .clip(RoundedCornerShape(2.dp))
-            .background(Color(0xFF0F1B2D))
-    ) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        if (isPromoted) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 6.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(Color(0xFFFFD600).copy(alpha = 0.2f))
+                    .border(1.dp, Color(0xFFFFD600), RoundedCornerShape(4.dp))
+                    .padding(vertical = 4.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "★ RANK PROMOTION: ${newRank.tierTitle} ★",
+                    color = Color(0xFFFFD600),
+                    fontSize = 10.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Black
+                )
+            }
+        }
+
         Box(
             modifier = Modifier
-                .fillMaxHeight()
-                .fillMaxWidth(progress)
-                .clip(RoundedCornerShape(2.dp))
-                .background(
-                    Brush.horizontalGradient(
-                        if (ratingDelta >= 0) listOf(Color(0xFF00E5FF), Color(0xFF00FF66))
-                        else listOf(Color(0xFFFF0055), Color(0xFFFF6D00))
+                .fillMaxWidth()
+                .height(5.dp)
+                .clip(RoundedCornerShape(3.dp))
+                .background(Color(0xFF101C2E))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .fillMaxWidth(progress)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(
+                        Brush.horizontalGradient(
+                            if (ratingDelta >= 0) listOf(Color(0xFF00E5FF), Color(0xFF00FF66))
+                            else listOf(Color(0xFFFF0055), Color(0xFFFF9100))
+                        )
                     )
-                )
-        )
+            )
+        }
     }
 }
 

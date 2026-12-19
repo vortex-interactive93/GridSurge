@@ -22,7 +22,9 @@ enum class ItemRarity(
     STANDARD("STANDARD", Color(0xFF8FA3BF), Color(0xFF1F2B40)),
     TACTICAL("TACTICAL", Color(0xFF00E5FF), Color(0xFF004D5A)),
     PROTOTYPE("PROTOTYPE", Color(0xFFFFB300), Color(0xFF5A3E00)),
-    ANOMALY("ANOMALY", Color(0xFFD500F9), Color(0xFF4A0057))
+    ANOMALY("ANOMALY", Color(0xFFD500F9), Color(0xFF4A0057)),
+    EXOTIC("EXOTIC", Color(0xFFFF9100), Color(0xFF5A2A00)),
+    APEX("APEX", Color(0xFFE040FB), Color(0xFF4A0057))
 }
 
 sealed class ArmoryItem(

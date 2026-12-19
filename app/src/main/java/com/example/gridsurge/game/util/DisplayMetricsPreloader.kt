@@ -6,6 +6,8 @@ import android.graphics.BitmapFactory
 import com.example.gridsurge.R
 
 object DisplayMetricsPreloader {
+    const val MIN_LOGICAL_WIDTH_DP = 392f
+
     var density: Float = 1f
         private set
     var screenWidth: Int = 0
@@ -18,9 +20,20 @@ object DisplayMetricsPreloader {
     var prewarmedRivalPin: Bitmap? = null
         private set
 
+    fun computeNormalizedDensity(widthPx: Int, heightPx: Int, nativeDensity: Float): Float {
+        val shortestPx = minOf(widthPx, heightPx).coerceAtLeast(1)
+        val maxSafeDensity = shortestPx / MIN_LOGICAL_WIDTH_DP
+        return minOf(nativeDensity, maxSafeDensity).coerceAtLeast(1.5f)
+    }
+
+    fun normalizedDensity(context: Context): Float {
+        val dm = context.resources.displayMetrics
+        return computeNormalizedDensity(dm.widthPixels, dm.heightPixels, dm.density)
+    }
+
     fun prewarm(context: Context) {
         val dm = context.resources.displayMetrics
-        density = dm.density
+        density = normalizedDensity(context)
         screenWidth = dm.widthPixels
         screenHeight = dm.heightPixels
 
