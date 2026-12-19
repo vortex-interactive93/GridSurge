@@ -1,55 +1,94 @@
 # Adventure Mode Architecture & File Overview
 
-This document summarizes the current directory structure, file organization, and sector management design for GridSurge's Adventure Mode.
+This document describes how Adventure mode stores, registers and resolves sectors and stages in GridSurge.
+
+Current content: **5 handcrafted sectors, 9 stages each (45 stages)**. Any stage after number 45 comes from the procedural generator.
 
 ## Directory Location
-All Adventure mode data registry and catalog files are located under:
-`app/src/main/java/com/example/gridsurge/features/adventure/data/`
+
+Adventure mode files live under:
+
+```
+app/src/main/java/com/example/gridsurge/features/adventure/
+```
 
 ---
 
-## Architectural Overview: Isolated vs. Centralized
+## Current Architecture
 
-The codebase uses a **hybrid architecture** that is transitioning toward **isolated per-sector registries**:
+Adventure mode uses one central registry plus one isolated pack file per handcrafted sector.
 
-1. **Per-Sector Isolated Registries:**
-   * **`Sector02BlueprintRegistry.kt`**: Contains handcrafted level blueprints specifically for **Sector 2** (Stages 10–18).
-   * **`Sector02BenchmarkRegistry.kt`**: Defines star benchmarks, time/move limits, and mastery feats for **Sector 2**.
-   * **`Sector01BenchmarkRegistry.kt`**: Defines star benchmarks, time/move limits, and mastery feats for **Sector 1**.
+### 1. Central Router
 
-2. **Central Registry / Router:**
-   * **`AdventureSectorRegistry.kt`**: Serves as the central registry hub (`val SECTORS = listOf(SECTOR_1, SECTOR_2)`). It currently holds Sector 1 blueprints inline (`SECTOR_01_BLUEPRINTS`) and routes level lookups for levels 10–18 to `Sector02BlueprintRegistry`.
+* **`data/AdventureSectorRegistry.kt`** — the only entry point for stage lookups.
+  * It registers `Sector01Pack` … `Sector05Pack` in its `init` block.
+  * It keeps packs in `Map<Int, SectorPack>`, keyed by `sectorId`.
+  * `getAllSectors()` / `SECTORS` returns all registered packs, sorted by `sectorId`.
+  * `getStage(StageId)` returns the handcrafted stage, or falls back to `ProceduralStageGenerator` when the sector is not registered.
+  * `getStageByGlobalIndex(n)` maps a flat stage number (1…N) to `StageId(sectorId, stageIndex)` with 9 stages per sector.
 
-3. **Catalog & Presentation Layer:**
-   * **`AdventureCatalog.kt`**: Aggregates sector data from `AdventureSectorRegistry` into UI-ready models (`SectorSpec` and `LevelNodeSpec`) for map screens.
-   * **`AdventureLevel.kt`**: Contains `CampaignCatalog`, an older/fallback static data list for Sectors 1 through 5.
+### 2. Isolated Sector Packs
 
-4. **Procedural Generation Fallback:**
-   * **`ProceduralStageGenerator.kt`** (`features/adventure/core/`): Generates dynamic, deterministic blueprints for any arbitrary sector number (e.g., Sectors 3+) when explicit handcrafted registries are not provided.
+Each handcrafted sector is one self-contained file:
 
----
-
-## Data Files Breakdown
-
-| File Name | Location | Primary Responsibility | Scope / Isolation |
+| File | Sector | Name | Stages |
 | :--- | :--- | :--- | :--- |
-| `AdventureSectorRegistry.kt` | `features/adventure/data/` | Central registry hub; holds Sector 1 blueprints inline and routes to Sector 2. | **Central Hub + Sector 1** |
-| `Sector01BenchmarkRegistry.kt` | `features/adventure/data/` | Benchmark time/moves and mastery feat goals for Sector 1. | **Isolated (Sector 1)** |
-| `Sector02BlueprintRegistry.kt` | `features/adventure/data/` | Handcrafted stage layout blueprints for Sector 2 (Stages 10–18). | **Isolated (Sector 2)** |
-| `Sector02BenchmarkRegistry.kt` | `features/adventure/data/` | Benchmark time/moves and mastery feat goals for Sector 2. | **Isolated (Sector 2)** |
-| `AdventureCatalog.kt` | `features/adventure/data/` | Transforms sector definitions into UI map presentation models. | **Central Presentation** |
-| `AdventureLevel.kt` | `features/adventure/data/` | Defines `CampaignCatalog` static sector data (Sectors 1–5 fallback). | **Legacy / Fallback** |
-| `ProceduralStageGenerator.kt` | `features/adventure/core/` | Procedural level generator using deterministic seeds per sector/stage. | **Global Generator** |
+| `data/sectors/Sector01Pack.kt` | 1 | CHRONO NEXUS | 1–9 |
+| `data/sectors/Sector02Pack.kt` | 2 | SOLAR FOUNDRY | 10–18 |
+| `data/sectors/Sector03Pack.kt` | 3 | CRIMSON BREACH | 19–27 |
+| `data/sectors/Sector04Pack.kt` | 4 | TOXIC SURGE | 28–36 |
+| `data/sectors/Sector05Pack.kt` | 5 | QUANTUM SINGULARITY | 37–45 |
+
+Every pack extends `BaseSectorPack` (`domain/provider/SectorPack.kt`) and holds:
+
+* a `SectorMetadata` (`domain/model/SectorMetadata.kt`): id, name, subtitle, visual theme key, `totalStages` (default 9), reward title, reward star grant, base difficulty;
+* a list of 9 `StageDefinition` objects (`domain/model/StageDefinition.kt`): blueprint (core placement, directive, objective, hazards), star benchmarks and mastery feat.
+
+`validateIntegrity()` runs on registration and fails fast if a pack breaks its own rules.
+
+### 3. Procedural Fallback
+
+* **`core/ProceduralStageGenerator.kt`** builds a deterministic stage from `sectorId` and `stageIndex` for any sector that has no pack. Seeded generation means a given stage number always produces the same board.
+
+### 4. Data, Theme And Presentation Layer
+
+| File | Responsibility |
+| :--- | :--- |
+| `data/AdventureCatalog.kt` | Turns registry data into UI models for the sector map. |
+| `data/AdventureRepository.kt` | Repository access for adventure state. |
+| `data/CampaignOpeningBoardRegistry.kt` | Opening board layouts for campaign starts. |
+| `data/SectorThemeRegistry.kt` | Visual theme per sector. |
+| `data/RelicCatalog.kt` | Relic CyberWare definitions. |
+| `data/sectors/Sector0XPack.kt` | Handcrafted stage data (see table). |
+
+There is no longer a `Sector01BlueprintRegistry`, `Sector02BlueprintRegistry`, `Sector02BenchmarkRegistry` or `Sector01BenchmarkRegistry`. Blueprints and benchmarks live inside each `Sector0XPack` file. There is no `AdventureLevel.kt`.
+
+### 5. Runtime
+
+| File | Responsibility |
+| :--- | :--- |
+| `core/AdventureBoardManager.kt` | Loads a stage or blueprint onto the board. |
+| `core/AdventureGameController.kt` | Runs the adventure session. |
+| `core/AdventureMatchTimer.kt` | Stage timer. |
+| `engine/AdventurePieceSpawner.kt` | Tray generation for adventure stages. |
+| `engine/AdventureProgressionEngine.kt` | Stage unlock and progression. |
+| `engine/BossBattleEngine.kt` | Multi-phase boss fights. |
+| `engine/RelicCyberWareManager.kt` | Relic abilities. |
+| `engine/NeuralAugmentDraftManager.kt` | Augment drafts. |
+| `engine/StarRatingEvaluator.kt` | 3-star scoring. |
 
 ---
 
-## Recommended Next Steps / Best Practices for New Sectors
+## Adding A New Handcrafted Sector
 
-When adding a new sector (e.g., Sector 3):
-1. **Create isolated sector files**:
-   * `Sector03BlueprintRegistry.kt` (containing stages 19–27)
-   * `Sector03BenchmarkRegistry.kt`
-2. **Register in `AdventureSectorRegistry.kt`**:
-   * Add `SECTOR_3` metadata definition to `AdventureSectorRegistry.SECTORS`.
-   * Update `getLevelBlueprint()` to delegate levels 19–27 to `Sector03BlueprintRegistry`.
-3. (Optional refactor) Extract Sector 1 blueprints out of `AdventureSectorRegistry.kt` into an isolated `Sector01BlueprintRegistry.kt` for full consistency.
+1. Create `data/sectors/Sector06Pack.kt` with `object Sector06Pack : BaseSectorPack(metadata, stages)`.
+   * `sectorId = 6`, `totalStages = 9`, stages 46–54.
+2. Add `registerPack(Sector06Pack)` to the `init` block of `AdventureSectorRegistry`.
+3. Add the theme to `SectorThemeRegistry` and any new relic to `RelicCatalog`.
+4. Confirm the 9 stages use board coordinates inside the playable range and that `validateIntegrity()` passes at app start.
+
+Sectors without a pack keep working through `ProceduralStageGenerator`. No router change is needed for them.
+
+## Legacy Adapters
+
+`AdventureSectorRegistry.getLevelBlueprint()` and `getBenchmark()` remain for older engine callers. They resolve to a `StageDefinition` first, then map it to the old shape. Prefer `getStage()` in new code.
